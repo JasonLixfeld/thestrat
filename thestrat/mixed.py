@@ -126,13 +126,17 @@ def calculate_mixed(
     geometry = calendar.geometry(through, timeframes)
     if geometry.height != len(timeframes):
         raise ValueError("through must fall inside an eligible session segment")
-    requested: dict[str, Window] = {
-        row["timeframe"]: (
-            row["window_start"],
-            [(p["start"], min(p["end"], cutoff)) for p in row["segments"] if p["start"] < cutoff],
-        )
-        for row in geometry.iter_rows(named=True)
-    }
+    requested: dict[str, Window] = {}
+    for row in geometry.iter_rows(named=True):
+        target, label = row["timeframe"], row["window_start"]
+        assert isinstance(target, str) and isinstance(label, datetime)
+        clipped: list[Interval] = []
+        for segment in row["segments"]:
+            left, right = segment["start"], segment["end"]
+            assert isinstance(left, datetime) and isinstance(right, datetime)
+            if left < cutoff:
+                clipped.append((left, min(right, cutoff)))
+        requested[target] = label, clipped
     # Identical coverage shapes share planning across symbols within this call.
     plans: dict[tuple[RangeKey, ...], tuple[list[Tile], list[Selection]]] = {}
     mappings: list[tuple[str | None, *Selection]] = []

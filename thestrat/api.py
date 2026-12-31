@@ -11,7 +11,7 @@ from thestrat.coverage import SourceCoverage
 from thestrat.extension import extend_window, is_window_stats, tag_prior, window_stats
 from thestrat.frames import KEY, PRICES, SCHEMA, normalize, targets
 from thestrat.mixed import calculate_mixed
-from thestrat.sessions import Session
+from thestrat.sessions import Session, schedule_rows
 from thestrat.types import DEFAULT_TIMEFRAMES, Timeframe
 from thestrat.windows import WindowCache
 
@@ -83,10 +83,7 @@ class TheStrat:
             boundaries, schedule = self._calendar().intervals(
                 start, end, tuple(tf for tf in self.timeframes if tf != "1min")
             )
-            eligible_intervals = [
-                (row["segment_open"], row["segment_open"], row["segment_close"])
-                for row in schedule.iter_rows(named=True)
-            ]
+            eligible_intervals = [(left, left, right) for _, _, left, right in schedule_rows(schedule)]
             tagged = self._mapped(tagged, eligible_intervals).drop("__window")
             outputs = [tagged.select(list(SCHEMA))]
             for tf in self.timeframes:
