@@ -75,8 +75,7 @@ pythonVersion = "3.11"
 venvPath = "."
 venv = ".venv"
 include = ["thestrat", "typings", "scripts/check_typing.py", "tests"]
-typeCheckingMode = "standard"
-strict = ["thestrat", "typings", "scripts/check_typing.py"]
+typeCheckingMode = "strict"
 enableTypeIgnoreComments = false
 
 [dependency-groups]
