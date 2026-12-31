@@ -1,5 +1,6 @@
 """Supported mixed-source calculation uses explicit coverage, never trade density."""
 
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 
 import polars as pl
@@ -11,7 +12,7 @@ from thestrat.frames import KEY, SCHEMA
 from thestrat.sessions import SCHEDULE_SCHEMA
 
 
-def declared(rows, intervals):
+def declared(rows: pl.DataFrame, intervals: Sequence[tuple[str | None, str, datetime, datetime]]) -> SourceCoverage:
     return SourceCoverage(
         pl.DataFrame(
             intervals,
@@ -27,7 +28,7 @@ def declared(rows, intervals):
     )
 
 
-def worked():
+def worked() -> tuple[datetime, pl.DataFrame, SourceCoverage]:
     start = datetime(2026, 1, 5, 14, 30, tzinfo=UTC)
     rows = pl.DataFrame(
         [
@@ -48,7 +49,7 @@ def worked():
     return start, rows, coverage
 
 
-def test_closed_summary_plus_minutes_snapshot_retractions_and_source_only_state():
+def test_closed_summary_plus_minutes_snapshot_retractions_and_source_only_state() -> None:
     start, rows, coverage = worked()
     strat = TheStrat(session=session_for("equity_us"), timeframes=["1h", "5min"], bars=rows)
     output = strat.aggregate(coverage=coverage, through=start + timedelta(minutes=6))
@@ -70,7 +71,7 @@ def test_closed_summary_plus_minutes_snapshot_retractions_and_source_only_state(
     assert coverage.expected_keys.height == 3
 
 
-def test_declared_empty_minute_and_entire_current_window_are_not_fabricated():
+def test_declared_empty_minute_and_entire_current_window_are_not_fabricated() -> None:
     start, rows, coverage = worked()
     rows = rows.head(2)
     coverage = SourceCoverage(coverage.intervals, rows.select(KEY))
@@ -86,7 +87,7 @@ def test_declared_empty_minute_and_entire_current_window_are_not_fabricated():
     assert result.schema == SCHEMA
 
 
-def test_missing_extra_and_new_source_keys_are_explicit_and_atomic():
+def test_missing_extra_and_new_source_keys_are_explicit_and_atomic() -> None:
     start, rows, coverage = worked()
     through = start + timedelta(minutes=6)
     strat = TheStrat(session=session_for("equity_us"), timeframes=["1h"], bars=rows.head(2))
@@ -103,7 +104,7 @@ def test_missing_extra_and_new_source_keys_are_explicit_and_atomic():
 
 
 @pytest.mark.parametrize("kind", ["duplicate_key", "duplicate_interval", "overlap_interval", "cut_window", "future"])
-def test_invalid_coverage_does_not_mutate(kind):
+def test_invalid_coverage_does_not_mutate(kind: str) -> None:
     start, rows, coverage = worked()
     intervals, keys = coverage.intervals, coverage.expected_keys
     if kind == "duplicate_key":
@@ -127,7 +128,7 @@ def test_invalid_coverage_does_not_mutate(kind):
     assert_frame_equal(strat.bars, rows)
 
 
-def test_snapshot_cannot_leave_overlapping_summary_stale():
+def test_snapshot_cannot_leave_overlapping_summary_stale() -> None:
     start, rows, coverage = worked()
     old_minute = rows.tail(1).with_columns(pl.lit(start).alias("timestamp"))
     rows = pl.concat([rows, old_minute])
@@ -148,7 +149,7 @@ def test_snapshot_cannot_leave_overlapping_summary_stale():
     assert_frame_equal(strat.bars, rows)
 
 
-def test_final_future_summary_rejected_even_when_label_precedes_through():
+def test_final_future_summary_rejected_even_when_label_precedes_through() -> None:
     start, rows, _ = worked()
     hour = rows.head(1).with_columns(pl.lit("1h").alias("timeframe"))
     coverage = declared(hour, [("A", "1h", start, start + timedelta(minutes=7))])
@@ -167,7 +168,7 @@ def test_final_future_summary_rejected_even_when_label_precedes_through():
         ("futures_cme", 1080, datetime(2026, 3, 8, 22, 0, tzinfo=UTC)),
     ],
 )
-def test_session_alignment_and_overnight_parity(preset, anchor, start):
+def test_session_alignment_and_overnight_parity(preset: str, anchor: int, start: datetime) -> None:
     session = Session(session_for(preset).timezone, anchor, session_for(preset).schedule)
     timestamps = [start + timedelta(minutes=i) for i in range(67)]
     source = pl.DataFrame(
@@ -202,11 +203,11 @@ def test_session_alignment_and_overnight_parity(preset, anchor, start):
     assert_frame_equal(actual, expected)
 
 
-def test_custom_break_coverage_and_early_close():
+def test_custom_break_coverage_and_early_close() -> None:
     start = datetime(2026, 4, 7, 9, tzinfo=UTC)
     close = start + timedelta(hours=3)
 
-    def schedule(*, start: datetime, end: datetime):
+    def schedule(*, start: datetime, end: datetime) -> pl.DataFrame:
         del start, end
         return pl.DataFrame(
             [(base, close, base, base + timedelta(hours=1)), (base, close, base + timedelta(hours=2), close)],
@@ -237,7 +238,7 @@ def test_custom_break_coverage_and_early_close():
     assert output["volume"].item() == 50.0
 
 
-def test_closed_multisegment_daily_bar_contributes_volume_once():
+def test_closed_multisegment_daily_bar_contributes_volume_once() -> None:
     opened = datetime(2026, 4, 7, 9, tzinfo=UTC)
     next_open = opened + timedelta(days=1)
     close = opened + timedelta(hours=3)
@@ -247,7 +248,7 @@ def test_closed_multisegment_daily_bar_contributes_volume_once():
         (next_open, next_open + timedelta(hours=3), next_open, next_open + timedelta(hours=3)),
     ]
 
-    def schedule(*, start, end):
+    def schedule(*, start: datetime, end: datetime) -> pl.DataFrame:
         return pl.DataFrame(
             [row for row in rows_schedule if row[2] < end and row[3] > start], schema=SCHEDULE_SCHEMA, orient="row"
         )
@@ -268,7 +269,7 @@ def test_closed_multisegment_daily_bar_contributes_volume_once():
     assert result.select("open", "high", "low", "close").row(0) == (10.0, 16.0, 8.0, 15.0)
 
 
-def test_holiday_quarter_label_and_cross_month_week_use_disjoint_covers():
+def test_holiday_quarter_label_and_cross_month_week_use_disjoint_covers() -> None:
     quarter = datetime(2026, 1, 1, 14, 30, tzinfo=UTC)  # Holiday label, not an eligible minute.
     monday = datetime(2026, 3, 30, 13, 30, tzinfo=UTC)
     tuesday = monday + timedelta(days=1)
@@ -299,7 +300,7 @@ def test_holiday_quarter_label_and_cross_month_week_use_disjoint_covers():
     assert result["close"].to_list() == [20.0, 20.0, 20.0]
 
 
-def test_equity_early_close_declares_actual_end():
+def test_equity_early_close_declares_actual_end() -> None:
     opened = datetime(2026, 11, 27, 14, 30, tzinfo=UTC)
     closed = datetime(2026, 11, 27, 18, 0, tzinfo=UTC)
     through = datetime(2026, 11, 30, 14, 30, tzinfo=UTC)
@@ -325,7 +326,7 @@ def test_equity_early_close_declares_actual_end():
     assert result["volume"].item() == 230.0
 
 
-def test_futures_closed_month_uses_session_open_civil_period():
+def test_futures_closed_month_uses_session_open_civil_period() -> None:
     session = session_for("futures_cme")
     march = datetime(2026, 3, 1, 23, tzinfo=UTC)  # 18:00 EST anchor.
     april = datetime(2026, 4, 1, 22, tzinfo=UTC)  # 18:00 EDT anchor.
@@ -346,7 +347,7 @@ def test_futures_closed_month_uses_session_open_civil_period():
     assert result["volume"].item() == 110.0
 
 
-def test_two_symbols_and_null_series_remain_independent():
+def test_two_symbols_and_null_series_remain_independent() -> None:
     start, source, coverage = worked()
     rows = pl.concat(
         [
@@ -363,7 +364,7 @@ def test_two_symbols_and_null_series_remain_independent():
     assert dict(result.select("symbol", "volume").iter_rows()) == {None: 466.0, "A": 233.0}
 
 
-def test_complete_cover_can_use_shorter_tiles_when_longest_dead_ends():
+def test_complete_cover_can_use_shorter_tiles_when_longest_dead_ends() -> None:
     start = datetime(2026, 1, 5, tzinfo=UTC)
     through = start + timedelta(hours=8)
     rows = pl.DataFrame(
@@ -390,7 +391,7 @@ def test_complete_cover_can_use_shorter_tiles_when_longest_dead_ends():
     assert result["volume"].item() == 81.0
 
 
-def test_cme_early_close_drops_break_pieces_after_actual_close():
+def test_cme_early_close_drops_break_pieces_after_actual_close() -> None:
     session = session_for("futures_cme")
     start = datetime(2026, 11, 26, tzinfo=UTC)
     end = datetime(2026, 11, 28, tzinfo=UTC)
@@ -401,13 +402,13 @@ def test_cme_early_close_drops_break_pieces_after_actual_close():
 
 
 @pytest.mark.parametrize("grain,expected", [("1h", 181.0), ("5min", None)])
-def test_fall_back_merged_hours_and_explicit_interleaved_subhour_limit(grain, expected):
+def test_fall_back_merged_hours_and_explicit_interleaved_subhour_limit(grain: str, expected: float | None) -> None:
     opened = datetime(2026, 11, 1, 4, tzinfo=UTC)
     repeated = opened + timedelta(hours=1)
     through = opened + timedelta(hours=3)
     closed = opened + timedelta(hours=5)
 
-    def schedule(*, start, end):
+    def schedule(*, start: datetime, end: datetime) -> pl.DataFrame:
         rows = [(opened, closed, opened, closed)] if opened < end and closed > start else []
         return pl.DataFrame(rows, schema=SCHEDULE_SCHEMA, orient="row")
 
@@ -441,7 +442,7 @@ def test_fall_back_merged_hours_and_explicit_interleaved_subhour_limit(grain, ex
 
 
 @pytest.mark.parametrize("later_only", [False, True])
-def test_partial_overnight_daily_coverage_rejects_future_summary_and_double_count(later_only):
+def test_partial_overnight_daily_coverage_rejects_future_summary_and_double_count(later_only: bool) -> None:
     opened = datetime(2026, 1, 5, 22, tzinfo=UTC)
     closed = opened + timedelta(hours=6)
     segments = pl.DataFrame(
@@ -450,7 +451,7 @@ def test_partial_overnight_daily_coverage_rejects_future_summary_and_double_coun
         orient="row",
     )
 
-    def schedule(*, start, end):
+    def schedule(*, start: datetime, end: datetime) -> pl.DataFrame:
         return segments.filter((pl.col("segment_open") < end) & (pl.col("segment_close") > start))
 
     rows = pl.DataFrame([("A", opened, "1d", 10.0, 12.0, 9.0, 11.0, 400.0)], schema=SCHEMA, orient="row")

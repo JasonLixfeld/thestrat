@@ -1,13 +1,12 @@
 """Validation shared by explicit consuming operations."""
 
 from collections.abc import Sequence
-from typing import cast
 
 import polars as pl
 
 from thestrat.types import DEFAULT_TIMEFRAMES
 
-SCHEMA = {
+SCHEMA: dict[str, type[pl.String] | type[pl.Float64] | pl.Datetime] = {
     "symbol": pl.String,
     "timestamp": pl.Datetime("us", "UTC"),
     "timeframe": pl.String,
@@ -30,11 +29,16 @@ def targets(values: Sequence[str]) -> tuple[str, ...]:
     return result
 
 
+def _bar_frame(frame: object) -> pl.DataFrame:
+    if not isinstance(frame, pl.DataFrame):
+        raise ValueError("bars must be a Polars DataFrame")
+    return frame
+
+
 def normalize(
     frame: pl.DataFrame, *, metadata: bool = False, updates: bool = False, classification: bool = False
 ) -> pl.DataFrame:
-    if not isinstance(frame, pl.DataFrame):
-        raise ValueError("bars must be a Polars DataFrame")
+    frame = _bar_frame(frame)
     schema = {k: v for k, v in SCHEMA.items() if not classification or k != "volume"}
     prices = [name for name in PRICES if not classification or name != "volume"]
     missing = set(schema) - {"symbol", "timeframe"} - set(frame.columns)
@@ -44,17 +48,19 @@ def normalize(
         frame = frame.with_columns(pl.lit(None, dtype=pl.String).alias("symbol"))
     if "timeframe" not in frame.columns:
         frame = frame.with_columns(pl.lit("1min").alias("timeframe"))
-    if frame.schema["symbol"] not in (pl.String, pl.Null):
+    symbol = frame.schema["symbol"]
+    if symbol != pl.String and symbol != pl.Null:
         raise ValueError("symbol must be String")
     if frame.schema["timeframe"] != pl.String:
         raise ValueError("timeframe must be String")
-    if not isinstance(frame.schema["timestamp"], pl.Datetime):
+    dtype = frame.schema["timestamp"]
+    if not isinstance(dtype, pl.Datetime):
         raise ValueError("timestamp must be Datetime")
     for name in prices:
         if not frame.schema[name].is_numeric():
             raise ValueError(f"{name} must be numeric")
     timestamp = pl.col("timestamp")
-    if cast(pl.Datetime, frame.schema["timestamp"]).time_zone is None:
+    if dtype.time_zone is None:
         timestamp = timestamp.dt.replace_time_zone("UTC")
     else:
         timestamp = timestamp.dt.convert_time_zone("UTC")

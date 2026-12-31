@@ -9,7 +9,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
-from typing import Protocol, cast
+from typing import Protocol
 from zoneinfo import ZoneInfo
 
 import pandas as pd
@@ -19,6 +19,7 @@ import polars as pl
 SCHEDULE_SCHEMA = {
     name: pl.Datetime("us", "UTC") for name in ("session_open", "session_close", "segment_open", "segment_close")
 }
+ScheduleRow = tuple[datetime, datetime, datetime, datetime]
 
 
 class ScheduleRangeError(ValueError):
@@ -54,17 +55,17 @@ class CalendarSchedule:
         table = calendar.schedule(
             start_date=(start - timedelta(days=2)).date(), end_date=(end + timedelta(days=2)).date()
         )
-        rows = []
+        rows: list[ScheduleRow] = []
         for _, row in table.iterrows():
             opened, closed = (
-                cast(pd.Timestamp, row["market_open"]).to_pydatetime(),
-                cast(pd.Timestamp, row["market_close"]).to_pydatetime(),
+                row["market_open"].to_pydatetime(),
+                row["market_close"].to_pydatetime(),
             )
             segments = [(opened, closed)]
-            if "break_start" in row and not pd.isna(cast(pd.Timestamp, row["break_start"])):
+            if "break_start" in row and not pd.isna(row["break_start"]):
                 segments = [
-                    (opened, cast(pd.Timestamp, row["break_start"]).to_pydatetime()),
-                    (cast(pd.Timestamp, row["break_end"]).to_pydatetime(), closed),
+                    (opened, row["break_start"].to_pydatetime()),
+                    (row["break_end"].to_pydatetime(), closed),
                 ]
             for left, right in segments:
                 left, right = max(opened, left), min(closed, right)
@@ -76,12 +77,23 @@ class CalendarSchedule:
 def _crypto_schedule(*, start: datetime, end: datetime) -> pl.DataFrame:
     _bounds(start, end)
     day = start.replace(hour=0, minute=0, second=0, microsecond=0)
-    rows = []
+    rows: list[ScheduleRow] = []
     while day < end:
         close = day + timedelta(days=1)
         rows.append((day, close, day, close))
         day = close
     return pl.DataFrame(rows, schema=SCHEDULE_SCHEMA, orient="row")
+
+
+def is_preset(schedule: Schedule) -> bool:
+    return isinstance(schedule, CalendarSchedule) or schedule is _crypto_schedule
+
+
+def _validate_settings(minutes: object, schedule: object) -> None:
+    if isinstance(minutes, bool) or not isinstance(minutes, int) or not 0 <= minutes < 1440:
+        raise ValueError("anchor_minutes must be an integer from 0 through 1439")
+    if not isinstance(schedule, Callable):
+        raise ValueError("schedule must be callable")
 
 
 @dataclass(frozen=True)
@@ -92,14 +104,7 @@ class Session:
 
     def __post_init__(self) -> None:
         ZoneInfo(self.timezone)
-        if (
-            isinstance(self.anchor_minutes, bool)
-            or not isinstance(self.anchor_minutes, int)
-            or not 0 <= self.anchor_minutes < 1440
-        ):
-            raise ValueError("anchor_minutes must be an integer from 0 through 1439")
-        if not isinstance(self.schedule, Callable):
-            raise ValueError("schedule must be callable")
+        _validate_settings(self.anchor_minutes, self.schedule)
 
 
 class InstrumentType(StrEnum):
@@ -123,10 +128,14 @@ def session_for(instrument_type: InstrumentType | str) -> Session:
         raise ValueError(f"no scheduled preset for {instrument_type}; supply an explicit Session") from exc
 
 
-def segments(session: Session, start: datetime, end: datetime) -> pl.DataFrame:
-    result = session.schedule(start=start, end=end)
+def _schedule_frame(result: object) -> pl.DataFrame:
     if not isinstance(result, pl.DataFrame) or result.schema != SCHEDULE_SCHEMA:
         raise ValueError("schedule must return the exact UTC microsecond schedule schema")
+    return result
+
+
+def segments(session: Session, start: datetime, end: datetime) -> pl.DataFrame:
+    result = _schedule_frame(session.schedule(start=start, end=end))
     if result.null_count().select(pl.sum_horizontal(pl.all())).item():
         raise ValueError("schedule boundaries must not be null")
     rows = result.rows(named=True)

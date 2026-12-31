@@ -1,7 +1,7 @@
 """Extending higher-timeframe rows the caller already loaded with new source minutes."""
 
 from math import isclose
-from typing import Any
+from typing import TypedDict
 
 import polars as pl
 
@@ -41,23 +41,50 @@ def window_stats(mapped: pl.DataFrame, *, tracked: bool) -> pl.DataFrame:
     )
 
 
-def extend_window(window: dict[str, Any]) -> dict[str, float]:
+class WindowStats(TypedDict):
+    held_open: float
+    held_high: float
+    held_low: float
+    held_close: float
+    held_volume: float
+    retained: int
+    old_open: float | None
+    old_high: float | None
+    old_low: float | None
+    old_close: float | None
+    old_volume: float
+    new_open: float
+    new_high: float
+    new_low: float
+    new_close: float
+    new_volume: float
+
+
+def extend_window(window: WindowStats) -> dict[str, float]:
     """OHLCV for a window with a loaded row (``held_*``) that a submitted minute changed.
 
     Retained minutes that reproduce the loaded row are the whole window and are recalculated.
     Otherwise the new minutes are added to the loaded row.
     """
-    held = {n: window[f"held_{n}"] for n in PRICES}
     if (
         window["retained"]
-        and all(held[n] == window[f"old_{n}"] for n in ("open", "high", "low", "close"))
-        and isclose(held["volume"], window["old_volume"], rel_tol=1e-9, abs_tol=1e-6)
+        and window["held_open"] == window["old_open"]
+        and window["held_high"] == window["old_high"]
+        and window["held_low"] == window["old_low"]
+        and window["held_close"] == window["old_close"]
+        and isclose(window["held_volume"], window["old_volume"], rel_tol=1e-9, abs_tol=1e-6)
     ):
-        return {n: window[f"new_{n}"] for n in PRICES}
+        return {
+            "open": window["new_open"],
+            "high": window["new_high"],
+            "low": window["new_low"],
+            "close": window["new_close"],
+            "volume": window["new_volume"],
+        }
     return {
-        "open": held["open"],
-        "high": max(held["high"], window["new_high"]),
-        "low": min(held["low"], window["new_low"]),
+        "open": window["held_open"],
+        "high": max(window["held_high"], window["new_high"]),
+        "low": min(window["held_low"], window["new_low"]),
         "close": window["new_close"],
-        "volume": held["volume"] + window["new_volume"] - window["old_volume"],
+        "volume": window["held_volume"] + window["new_volume"] - window["old_volume"],
     }

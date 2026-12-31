@@ -14,15 +14,15 @@ strat = TheStrat(session=session_for("crypto"))
 # ---------------------------------------------------------------------------
 
 
-def test_color_green():
+def test_color_green() -> None:
     assert strat.classify.scalar(kind="color", open_price=100.0, close_price=105.0) == Color.GREEN
 
 
-def test_color_red():
+def test_color_red() -> None:
     assert strat.classify.scalar(kind="color", open_price=105.0, close_price=100.0) == Color.RED
 
 
-def test_color_neutral():
+def test_color_neutral() -> None:
     assert strat.classify.scalar(kind="color", open_price=100.0, close_price=100.0) == Color.NEUTRAL
 
 
@@ -31,47 +31,47 @@ def test_color_neutral():
 # ---------------------------------------------------------------------------
 
 
-def test_scenario_inside_bar():
+def test_scenario_inside_bar() -> None:
     result = strat.classify.scalar(kind="scenario", high=104.0, low=101.0, reference_high=105.0, reference_low=100.0)
     assert result == Scenario.ONE
 
 
-def test_scenario_two_up():
+def test_scenario_two_up() -> None:
     result = strat.classify.scalar(kind="scenario", high=106.0, low=101.0, reference_high=105.0, reference_low=100.0)
     assert result == Scenario.TWO_UP
 
 
-def test_scenario_two_down():
+def test_scenario_two_down() -> None:
     result = strat.classify.scalar(kind="scenario", high=104.0, low=99.0, reference_high=105.0, reference_low=100.0)
     assert result == Scenario.TWO_DOWN
 
 
-def test_scenario_outside_bar():
+def test_scenario_outside_bar() -> None:
     result = strat.classify.scalar(kind="scenario", high=106.0, low=99.0, reference_high=105.0, reference_low=100.0)
     assert result == Scenario.THREE
 
 
-def test_scenario_equal_high_is_not_takeout():
+def test_scenario_equal_high_is_not_takeout() -> None:
     result = strat.classify.scalar(kind="scenario", high=105.0, low=101.0, reference_high=105.0, reference_low=100.0)
     assert result == Scenario.ONE
 
 
-def test_scenario_equal_low_is_not_takeout():
+def test_scenario_equal_low_is_not_takeout() -> None:
     result = strat.classify.scalar(kind="scenario", high=104.0, low=100.0, reference_high=105.0, reference_low=100.0)
     assert result == Scenario.ONE
 
 
-def test_scenario_equal_both_is_inside():
+def test_scenario_equal_both_is_inside() -> None:
     result = strat.classify.scalar(kind="scenario", high=105.0, low=100.0, reference_high=105.0, reference_low=100.0)
     assert result == Scenario.ONE
 
 
-def test_scenario_gap_up_inside():
+def test_scenario_gap_up_inside() -> None:
     result = strat.classify.scalar(kind="scenario", high=104.0, low=102.0, reference_high=105.0, reference_low=100.0)
     assert result == Scenario.ONE
 
 
-def test_scenario_gap_above_prior_high():
+def test_scenario_gap_above_prior_high() -> None:
     result = strat.classify.scalar(kind="scenario", high=110.0, low=106.0, reference_high=105.0, reference_low=100.0)
     assert result == Scenario.TWO_UP
 
@@ -94,14 +94,14 @@ def _bar(open_: float, high: float, low: float, close: float) -> BarDict:
     }
 
 
-def test_classify_bar_first_bar():
+def test_classify_bar_first_bar() -> None:
     result = strat.classify.scalar(kind="bar", bar=_bar(100.0, 105.0, 99.0, 104.0), prior=None)
     assert result["scenario"] is None
     assert result["color"] == Color.GREEN
     assert result["in_force"] is None
 
 
-def test_classify_bar_2u_green():
+def test_classify_bar_2u_green() -> None:
     prior = _bar(100.0, 105.0, 99.0, 104.0)
     curr = _bar(104.0, 107.0, 100.0, 106.0)
     result = strat.classify.scalar(kind="bar", bar=curr, prior=prior)
@@ -110,7 +110,7 @@ def test_classify_bar_2u_green():
     assert result["in_force"] is True
 
 
-def test_classify_bar_2u_red():
+def test_classify_bar_2u_red() -> None:
     prior = _bar(100.0, 105.0, 99.0, 104.0)
     curr = _bar(107.0, 108.0, 100.0, 103.0)
     result = strat.classify.scalar(kind="bar", bar=curr, prior=prior)
@@ -119,7 +119,7 @@ def test_classify_bar_2u_red():
     assert result["in_force"] is False
 
 
-def test_classify_bar_2d_green():
+def test_classify_bar_2d_green() -> None:
     prior = _bar(100.0, 105.0, 99.0, 104.0)
     curr = _bar(97.0, 104.0, 96.0, 102.0)
     result = strat.classify.scalar(kind="bar", bar=curr, prior=prior)
@@ -128,7 +128,7 @@ def test_classify_bar_2d_green():
     assert result["in_force"] is False
 
 
-def test_classify_bar_2d_red():
+def test_classify_bar_2d_red() -> None:
     prior = _bar(100.0, 105.0, 99.0, 104.0)
     curr = _bar(102.0, 104.0, 97.0, 98.0)
     result = strat.classify.scalar(kind="bar", bar=curr, prior=prior)
@@ -137,7 +137,7 @@ def test_classify_bar_2d_red():
     assert result["in_force"] is True
 
 
-def test_classify_bar_scenario_1():
+def test_classify_bar_scenario_1() -> None:
     prior = _bar(100.0, 105.0, 99.0, 104.0)
     curr = _bar(101.0, 103.0, 100.0, 100.5)
     result = strat.classify.scalar(kind="bar", bar=curr, prior=prior)
@@ -145,7 +145,7 @@ def test_classify_bar_scenario_1():
     assert result["in_force"] is False
 
 
-def test_classify_bar_scenario_3():
+def test_classify_bar_scenario_3() -> None:
     prior = _bar(100.0, 105.0, 99.0, 104.0)
     curr = _bar(98.0, 107.0, 97.0, 101.0)
     result = strat.classify.scalar(kind="bar", bar=curr, prior=prior)
@@ -153,7 +153,7 @@ def test_classify_bar_scenario_3():
     assert result["in_force"] is False
 
 
-def test_classify_bar_neutral():
+def test_classify_bar_neutral() -> None:
     prior = _bar(100.0, 105.0, 99.0, 104.0)
     curr = _bar(103.0, 106.0, 100.0, 103.0)
     result = strat.classify.scalar(kind="bar", bar=curr, prior=prior)
@@ -166,7 +166,7 @@ def test_classify_bar_neutral():
 # ---------------------------------------------------------------------------
 
 
-def test_classify_bars_df_scenarios():
+def test_classify_bars_df_scenarios() -> None:
     """Vectorized classification produces correct scenarios."""
     df = pl.DataFrame(
         {
@@ -198,7 +198,7 @@ def test_classify_bars_df_scenarios():
     assert result[4, "scenario"] == "1"
 
 
-def test_classify_bars_df_color():
+def test_classify_bars_df_color() -> None:
     """Vectorized color classification."""
     df = pl.DataFrame(
         {
@@ -216,7 +216,7 @@ def test_classify_bars_df_color():
     assert result[2, "color"] == "neutral"
 
 
-def test_classify_bars_df_equal_high_not_takeout():
+def test_classify_bars_df_equal_high_not_takeout() -> None:
     """Matching prior high exactly is NOT taking out (strict inequality)."""
     df = pl.DataFrame(
         {
@@ -232,7 +232,7 @@ def test_classify_bars_df_equal_high_not_takeout():
     assert result[1, "scenario"] == "1"  # inside bar, not 2U
 
 
-def test_classify_bars_df_missing_columns():
+def test_classify_bars_df_missing_columns() -> None:
     """classify_bars_df raises ValueError when required columns are missing."""
     df = pl.DataFrame(
         {
@@ -250,7 +250,7 @@ def test_classify_bars_df_missing_columns():
 # ---------------------------------------------------------------------------
 
 
-def _shape_df(open_: float, close: float, low: float = 100.0, high: float = 110.0):
+def _shape_df(open_: float, close: float, low: float = 100.0, high: float = 110.0) -> pl.DataFrame:
     """Build a 2-bar DataFrame for shape testing (first bar is a dummy)."""
     return pl.DataFrame(
         {
@@ -264,37 +264,37 @@ def _shape_df(open_: float, close: float, low: float = 100.0, high: float = 110.
     )
 
 
-def test_classify_bars_df_shape_hammer():
+def test_classify_bars_df_shape_hammer() -> None:
     """Body in top 33% of range -> hammer (green bar)."""
     result = strat.classify(_shape_df(open_=108.0, close=109.0))
     assert result[1, "shape"] == "hammer"
 
 
-def test_classify_bars_df_shape_hammer_red():
+def test_classify_bars_df_shape_hammer_red() -> None:
     """Red bar with body in top 33% -> still hammer."""
     result = strat.classify(_shape_df(open_=109.0, close=108.0))
     assert result[1, "shape"] == "hammer"
 
 
-def test_classify_bars_df_shape_shooter():
+def test_classify_bars_df_shape_shooter() -> None:
     """Body in bottom 33% of range -> shooter (red bar)."""
     result = strat.classify(_shape_df(open_=102.0, close=101.0))
     assert result[1, "shape"] == "shooter"
 
 
-def test_classify_bars_df_shape_shooter_green():
+def test_classify_bars_df_shape_shooter_green() -> None:
     """Green bar with body in bottom 33% -> still shooter."""
     result = strat.classify(_shape_df(open_=101.0, close=102.0))
     assert result[1, "shape"] == "shooter"
 
 
-def test_classify_bars_df_shape_null():
+def test_classify_bars_df_shape_null() -> None:
     """Body in middle of range -> None."""
     result = strat.classify(_shape_df(open_=104.0, close=106.0))
     assert result[1, "shape"] is None
 
 
-def test_classify_bars_df_shape_zero_range():
+def test_classify_bars_df_shape_zero_range() -> None:
     """Zero-range bar (high == low) -> None."""
     result = strat.classify(_shape_df(open_=100.0, close=100.0, low=100.0, high=100.0))
     assert result[1, "shape"] is None
@@ -314,7 +314,7 @@ def _in_force_df(
     curr_high: float,
     curr_low: float,
     curr_close: float,
-):
+) -> pl.DataFrame:
     """Build a 2-bar DataFrame for in_force testing."""
     return pl.DataFrame(
         {
@@ -328,7 +328,7 @@ def _in_force_df(
     )
 
 
-def test_classify_bars_df_in_force_2u():
+def test_classify_bars_df_in_force_2u() -> None:
     """2U with close > prior high -> in_force True."""
     # Prior: high=105, Current: high=108 (>105 -> 2U), close=107 > 105
     df = _in_force_df(100, 105, 99, 104, 104, 108, 100, 107)
@@ -337,7 +337,7 @@ def test_classify_bars_df_in_force_2u():
     assert result[1, "in_force"] is True
 
 
-def test_classify_bars_df_in_force_2u_not_past():
+def test_classify_bars_df_in_force_2u_not_past() -> None:
     """2U with close < prior high -> in_force False."""
     # Prior: high=105, Current: high=108 (>105 -> 2U), close=103 < 105
     df = _in_force_df(100, 105, 99, 104, 104, 108, 100, 103)
@@ -346,7 +346,7 @@ def test_classify_bars_df_in_force_2u_not_past():
     assert result[1, "in_force"] is False
 
 
-def test_classify_bars_df_in_force_2d():
+def test_classify_bars_df_in_force_2d() -> None:
     """2D with close < prior low -> in_force True."""
     # Prior: low=99, Current: low=97 (<99 -> 2D), close=98 < 99
     df = _in_force_df(100, 105, 99, 104, 102, 104, 97, 98)
@@ -355,7 +355,7 @@ def test_classify_bars_df_in_force_2d():
     assert result[1, "in_force"] is True
 
 
-def test_classify_bars_df_in_force_inside():
+def test_classify_bars_df_in_force_inside() -> None:
     """Scenario 1 (inside) -> in_force False."""
     # Prior: h=105, l=99, Current: h=104, l=100 -> inside
     df = _in_force_df(100, 105, 99, 104, 101, 104, 100, 103)
@@ -364,7 +364,7 @@ def test_classify_bars_df_in_force_inside():
     assert result[1, "in_force"] is False
 
 
-def test_classify_bars_df_in_force_first_bar():
+def test_classify_bars_df_in_force_first_bar() -> None:
     """First bar -> in_force None."""
     df = pl.DataFrame(
         {
@@ -380,7 +380,7 @@ def test_classify_bars_df_in_force_first_bar():
     assert result[0, "in_force"] is None
 
 
-def test_classify_bars_df_in_force_3_green():
+def test_classify_bars_df_in_force_3_green() -> None:
     """Scenario 3 green, close > prior high -> in_force True."""
     # Prior: h=105, l=99. Current: h=108(>105), l=97(<99) -> 3, green (close=106>open=100)
     # close 106 > prior high 105 -> True
@@ -391,7 +391,7 @@ def test_classify_bars_df_in_force_3_green():
     assert result[1, "in_force"] is True
 
 
-def test_classify_bars_df_in_force_3_red():
+def test_classify_bars_df_in_force_3_red() -> None:
     """Scenario 3 red, close < prior low -> in_force True."""
     # Prior: h=105, l=99. Current: h=108(>105), l=97(<99) -> 3, red (close=98<open=104)
     # close 98 < prior low 99 -> True
@@ -402,7 +402,7 @@ def test_classify_bars_df_in_force_3_red():
     assert result[1, "in_force"] is True
 
 
-def test_classify_bars_df_in_force_3_neutral():
+def test_classify_bars_df_in_force_3_neutral() -> None:
     """Scenario 3 neutral (open == close) -> in_force False."""
     # Prior: h=105, l=99. Current: h=108(>105), l=97(<99) -> 3, neutral (close==open==102)
     # close 102 < prior high 105 AND close 102 > prior low 99 -> neither branch, False
@@ -413,7 +413,7 @@ def test_classify_bars_df_in_force_3_neutral():
     assert result[1, "in_force"] is False
 
 
-def test_classify_bars_df_in_force_2d_not_past():
+def test_classify_bars_df_in_force_2d_not_past() -> None:
     """2D with close > prior low -> in_force False."""
     # Prior: low=99, Current: low=97 (<99 -> 2D), close=100 > 99
     df = _in_force_df(100, 105, 99, 104, 102, 104, 97, 100)
@@ -427,7 +427,7 @@ def test_classify_bars_df_in_force_2d_not_past():
 # ---------------------------------------------------------------------------
 
 
-def test_classify_bars_multi_symbol_predecessor_isolation():
+def test_classify_bars_multi_symbol_predecessor_isolation() -> None:
     """Scenario predecessors stay within each symbol."""
 
     df = pl.DataFrame(

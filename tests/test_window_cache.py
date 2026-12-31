@@ -2,16 +2,17 @@
 
 from datetime import UTC, datetime, timedelta
 
+import polars as pl
 from polars.testing import assert_frame_equal
 
 from thestrat import Session, TheStrat, session_for
 
 
-def test_window_calls_reuse_calendar_and_session_assignment_invalidates():
+def test_window_calls_reuse_calendar_and_session_assignment_invalidates() -> None:
     base = session_for("equity_us")
-    calls = []
+    calls: list[tuple[datetime, datetime]] = []
 
-    def schedule(*, start, end):
+    def schedule(*, start: datetime, end: datetime) -> pl.DataFrame:
         calls.append((start, end))
         return base.schedule(start=start, end=end)
 

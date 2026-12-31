@@ -3,21 +3,28 @@
 from bisect import bisect_right
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
+from typing import TypeGuard, TypeVar
 from zoneinfo import ZoneInfo
 
 import polars as pl
 
 from thestrat.sessions import (
-    CalendarSchedule,
     ScheduleRangeError,
     Session,
-    _crypto_schedule,
     anchor,
+    is_preset,
     localize,
     segments,
 )
 
 MINUTES = {"1min": 1, "5min": 5, "15min": 15, "30min": 30, "1h": 60, "4h": 240, "6h": 360, "12h": 720}
+Interval = tuple[datetime, datetime]
+Window = tuple[datetime, list[Interval]]
+Boundaries = dict[str, list[tuple[datetime, datetime, datetime]]]
+RangeKey = tuple[str, datetime, datetime]
+Lookup = tuple[list[Window], list[datetime], list[tuple[datetime, datetime, int]]]
+K = TypeVar("K")
+V = TypeVar("V")
 
 
 def _period_start(session: Session, opened: datetime, timeframe: str) -> datetime:
@@ -40,10 +47,10 @@ def windows(
     timeframes: tuple[str, ...],
     *,
     schedule: pl.DataFrame | None = None,
-) -> dict[str, list[tuple[datetime, datetime, datetime]]]:
+) -> Boundaries:
     """Each tuple is (label, eligible segment start, eligible segment end)."""
     schedule = segments(session, start, end) if schedule is None else schedule
-    result = {tf: [] for tf in timeframes}
+    result: Boundaries = {tf: [] for tf in timeframes}
     zone = ZoneInfo(session.timezone)
     for row in schedule.iter_rows(named=True):
         opened, closed, left, right = (
@@ -133,13 +140,13 @@ def _query_bounds(session: Session, left: datetime, right: datetime, tf: str) ->
 
 def _canonical(
     intervals: list[tuple[datetime, datetime, datetime]],
-) -> list[tuple[datetime, list[tuple[datetime, datetime]]]]:
-    grouped: dict[datetime, list[tuple[datetime, datetime]]] = {}
+) -> list[Window]:
+    grouped: dict[datetime, list[Interval]] = {}
     for label, left, right in intervals:
         grouped.setdefault(label, []).append((left, right))
-    result = []
+    result: list[Window] = []
     for label, pieces in sorted(grouped.items()):
-        merged = []
+        merged: list[Interval] = []
         for left, right in sorted(set(pieces)):
             if merged and left <= merged[-1][1]:
                 merged[-1] = (merged[-1][0], max(right, merged[-1][1]))
@@ -147,6 +154,23 @@ def _canonical(
                 merged.append((left, right))
         result.append((label, merged))
     return result
+
+
+def _sequence(value: object) -> TypeGuard[Sequence[object]]:
+    return isinstance(value, Sequence) and not isinstance(value, (str, bytes))
+
+
+def _aware(values: Sequence[object]) -> TypeGuard[Sequence[datetime]]:
+    return all(
+        isinstance(value, datetime) and value.tzinfo is not None and value.utcoffset() is not None for value in values
+    )
+
+
+def _timestamps(timestamp: object) -> list[datetime]:
+    inputs = [timestamp] if isinstance(timestamp, datetime) else list(timestamp) if _sequence(timestamp) else None
+    if inputs is None or not _aware(inputs):
+        raise ValueError("window timestamp must be an aware datetime or sequence of aware datetimes")
+    return [value.astimezone(UTC) for value in inputs]
 
 
 def geometry(
@@ -158,32 +182,21 @@ def geometry(
     *,
     cache: "WindowCache | None" = None,
 ) -> pl.DataFrame:
-    inputs = (
-        [timestamp]
-        if isinstance(timestamp, datetime)
-        else list(timestamp)
-        if isinstance(timestamp, Sequence) and not isinstance(timestamp, (str, bytes))
-        else None
-    )
-    if inputs is None or any(
-        not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None for value in inputs
-    ):
-        raise ValueError("window timestamp must be an aware datetime or sequence of aware datetimes")
-    inputs = [value.astimezone(UTC) for value in inputs]
+    inputs = _timestamps(timestamp)
     if not inputs:
         return pl.DataFrame(schema=_GEOMETRY_SCHEMA)
-    preset = isinstance(session.schedule, CalendarSchedule) or session.schedule is _crypto_schedule
+    preset = is_preset(session.schedule)
     lower = datetime(1900, 1, 1, tzinfo=UTC) if preset else datetime.min.replace(tzinfo=UTC)
     upper = datetime(2101, 1, 1, tzinfo=UTC) if preset else datetime.max.replace(tzinfo=UTC)
     if any(not lower <= value < upper for value in inputs):
         raise ScheduleRangeError("window input is outside the supported schedule range")
     span = 2
     pending = {(value, tf) for value in inputs for tf in timeframes}
-    results = {}
-    schedule_cache = {}
-    geometry_cache = {} if cache is None else cache.lookup
+    results: dict[tuple[datetime, str], list[tuple[int, Window]]] = {}
+    schedule_cache: dict[Interval, pl.DataFrame] = {}
+    geometry_cache: dict[RangeKey, Lookup] = {} if cache is None else cache.lookup
     while True:
-        requests = {}
+        requests: dict[tuple[datetime, str], Interval] = {}
         for value, tf in pending:
             left, right = _query_bounds(
                 session,
@@ -192,13 +205,13 @@ def geometry(
                 tf,
             )
             requests[value, tf] = (max(left, lower), min(right, upper))
-        fetches = []
+        fetches: list[Interval] = []
         for left, right in sorted(set(requests.values())):
             if fetches and left <= fetches[-1][1]:
                 fetches[-1] = (fetches[-1][0], max(fetches[-1][1], right))
             else:
                 fetches.append((left, right))
-        schedules = []
+        schedules: list[pl.DataFrame] = []
         for left, right in fetches:
             fetch_left, fetch_right = max(_shift(left, -2), lower), min(_shift(right, 2), upper)
             if (fetch_left, fetch_right) in schedule_cache:
@@ -220,16 +233,16 @@ def geometry(
             schedules.append(fetched)
         schedule = pl.concat(schedules).unique().sort("session_open", "segment_open")
         # Build each overlapping timeframe/range once, even for many input minutes.
-        groups = {}
+        groups: dict[str, list[Interval]] = {}
         for tf in timeframes:
-            merged = []
-            for left, right in sorted({bounds for (value, target), bounds in requests.items() if target == tf}):
+            merged: list[Interval] = []
+            for left, right in sorted({bounds for (_, target), bounds in requests.items() if target == tf}):
                 if merged and left <= merged[-1][1]:
                     merged[-1] = (merged[-1][0], max(merged[-1][1], right))
                 else:
                     merged.append((left, right))
             groups[tf] = merged
-        calculated = {}
+        calculated: dict[RangeKey, Lookup] = {}
         for tf, ranges in groups.items():
             for left, right in ranges:
                 if (tf, left, right) in geometry_cache:
@@ -240,8 +253,8 @@ def geometry(
                 candidates = _canonical(intervals)
                 physical = sorted((a, b, i) for i, (_, pieces) in enumerate(candidates) for a, b in pieces)
                 calculated[tf, left, right] = candidates, [a for a, _, _ in physical], physical
-                WindowCache._keep(geometry_cache, (tf, left, right), calculated[tf, left, right], 32)
-        unresolved = set()
+                WindowCache.keep(geometry_cache, (tf, left, right), calculated[tf, left, right], 32)
+        unresolved: set[tuple[datetime, str]] = set()
         for (value, tf), (request_left, request_right) in requests.items():
             left, right = next((a, b) for a, b in groups[tf] if a <= request_left and b >= request_right)
             candidates, starts, physical = calculated[tf, left, right]
@@ -250,7 +263,7 @@ def geometry(
             if containing is not None:
                 prior = candidates[max(0, containing - before) : containing]
                 following = candidates[containing + 1 : containing + 1 + after]
-                chosen = [(0, candidates[containing])]
+                chosen: list[tuple[int, Window]] = [(0, candidates[containing])]
             else:
                 prior = (
                     [candidate for candidate in candidates if candidate[1][-1][1] <= value][-before:] if before else []
@@ -268,7 +281,7 @@ def geometry(
                 unresolved.add((value, tf))
             results[value, tf] = sorted(chosen, key=lambda pair: pair[1][0])
         if not unresolved:
-            rows = []
+            rows: list[tuple[datetime, str, int, datetime, datetime, list[dict[str, datetime]]]] = []
             for value in inputs:
                 for tf in timeframes:
                     for position, (label, pieces) in results[value, tf]:
@@ -285,15 +298,15 @@ def geometry(
 class WindowCache:
     """Bounded, instance-owned canonical geometry; never stores price/source rows."""
 
-    def __init__(self, session: Session):
+    def __init__(self, session: Session) -> None:
         self.session = session
-        self.identity = (session.timezone, session.anchor_minutes, id(session.schedule))
+        self.identity: tuple[str, int, int] = (session.timezone, session.anchor_minutes, id(session.schedule))
         self.schedules: dict[tuple[datetime, datetime], pl.DataFrame] = {}
-        self.canonical: dict[tuple, list] = {}
-        self.lookup: dict[tuple, tuple] = {}
+        self.canonical: dict[RangeKey, list[Window]] = {}
+        self.lookup: dict[RangeKey, Lookup] = {}
 
     @staticmethod
-    def _keep(cache: dict, key, value, limit: int = 16):
+    def keep(cache: dict[K, V], key: K, value: V, limit: int = 16) -> V:
         if key not in cache and len(cache) >= limit:
             del cache[next(iter(cache))]
         cache[key] = value
@@ -303,13 +316,13 @@ class WindowCache:
         for (left, right), frame in self.schedules.items():
             if left <= start and end <= right:
                 return frame.filter((pl.col("segment_open") < end) & (pl.col("segment_close") > start))
-        return self._keep(self.schedules, (start, end), segments(self.session, start, end), 4)
+        return self.keep(self.schedules, (start, end), segments(self.session, start, end), 4)
 
-    def intervals(self, start: datetime, end: datetime, timeframes: tuple[str, ...]):
+    def intervals(self, start: datetime, end: datetime, timeframes: tuple[str, ...]) -> tuple[Boundaries, pl.DataFrame]:
         schedule = self.schedule(start, end)
         return windows(self.session, start, end, timeframes, schedule=schedule), schedule
 
-    def source_windows(self, timeframe: str, start: datetime, end: datetime):
+    def source_windows(self, timeframe: str, start: datetime, end: datetime) -> list[Window]:
         left, right = _query_bounds(self.session, start, end - timedelta(microseconds=1), timeframe)
         key = (timeframe, left, right)
         if key not in self.canonical:
@@ -323,8 +336,10 @@ class WindowCache:
                 if full_left < left or full_right > right:
                     schedule = self.schedule(full_left, full_right)
             values = _canonical(windows(self.session, left, right, (timeframe,), schedule=schedule)[timeframe])
-            self._keep(self.canonical, key, values)
+            self.keep(self.canonical, key, values)
         return self.canonical[key]
 
-    def geometry(self, timestamp: datetime | Sequence[datetime], timeframes: tuple[str, ...], before=0, after=0):
+    def geometry(
+        self, timestamp: datetime | Sequence[datetime], timeframes: tuple[str, ...], before: int = 0, after: int = 0
+    ) -> pl.DataFrame:
         return geometry(self.session, timestamp, timeframes, before, after, cache=self)
