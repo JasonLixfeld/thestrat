@@ -371,7 +371,10 @@ uv run python -m pytest
 uv run ruff check .
 uv run ruff format --check .
 uv run pyright
+PYTHONSAFEPATH=1 uv run --no-editable python -I scripts/check_typing.py
 ```
+
+The last command checks Python files, stubs and scripts with a Python shebang across the repository, except under the root `experiments/` directory.
 
 The tests execute the README example and compare its displayed rows with the calculated results.
 

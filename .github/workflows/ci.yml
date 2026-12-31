@@ -57,7 +57,7 @@ jobs:
           git add -f . ':!.venv'
           export PATH="$trusted/.venv/bin:$PATH" PYTHONSAFEPATH=1
           python -I "$trusted/scripts/check_typing.py"
-      - run: uv sync --locked --all-extras
+      - run: uv sync --locked --all-extras --no-editable
       - run: PYTHONSAFEPATH=1 uv run --no-sync python -I scripts/check_typing.py
       - run: uv run --no-sync python -m pytest -q
 
