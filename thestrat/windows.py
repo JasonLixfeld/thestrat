@@ -14,6 +14,7 @@ from thestrat.sessions import (
     anchor,
     is_preset,
     localize,
+    schedule_rows,
     segments,
 )
 
@@ -52,10 +53,7 @@ def windows(
     schedule = segments(session, start, end) if schedule is None else schedule
     result: Boundaries = {tf: [] for tf in timeframes}
     zone = ZoneInfo(session.timezone)
-    for row in schedule.iter_rows(named=True):
-        opened, closed, left, right = (
-            row[n] for n in ("session_open", "session_close", "segment_open", "segment_close")
-        )
+    for opened, closed, left, right in schedule_rows(schedule):
         for tf in timeframes:
             if tf not in MINUTES:
                 label = anchor(session, opened) if tf == "1d" else _period_start(session, opened, tf)

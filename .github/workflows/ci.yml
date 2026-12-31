@@ -33,9 +33,32 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
       - uses: astral-sh/setup-uv@v7
+      - name: Check Python with the merge parent's typing rules
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: |
+          base=$(git rev-parse --verify HEAD^1)
+          trusted=$(mktemp -d)
+          mkdir "$trusted/code"
+          git archive "$base" scripts/check_typing.py pyproject.toml uv.lock | tar -x -C "$trusted"
+          uv sync --directory "$trusted" --locked --only-dev
+          UV_PROJECT_ENVIRONMENT="$trusted/code/.venv" uv sync --locked --all-extras --no-install-project
+          cp "$trusted/pyproject.toml" "$trusted/code/"
+          git ls-files -z -- . ':!.venv' ':!uv.lock' \
+            ':(glob,exclude)**/pyproject.toml' ':(glob,exclude)**/pyrightconfig.json' \
+            ':(glob,exclude)**/ruff.toml' ':(glob,exclude)**/.ruff.toml' |
+            git checkout-index -z --stdin --prefix="$trusted/code/"
+          cd "$trusted/code"
+          git init -q
+          git add -f . ':!.venv'
+          export PATH="$trusted/.venv/bin:$PATH" PYTHONSAFEPATH=1
+          python -I "$trusted/scripts/check_typing.py"
       - run: uv sync --locked --all-extras
-      - run: uv run --no-sync python scripts/check_typing.py
+      - run: PYTHONSAFEPATH=1 uv run --no-sync python -I scripts/check_typing.py
       - run: uv run --no-sync python -m pytest -q
 
   secrets:

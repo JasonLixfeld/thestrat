@@ -55,6 +55,7 @@ ignore = [
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
 "typing.Any".msg = "Use a concrete type or narrow inputs at the boundary."
 "typing_extensions.Any".msg = "Use a concrete type or narrow inputs at the boundary."
+"_typeshed.Incomplete".msg = "Specify the type."
 "typing.cast".msg = "Narrow the value instead."
 "typing_extensions.cast".msg = "Narrow the value instead."
 "typing.no_type_check".msg = "Type checks must run."
@@ -73,7 +74,7 @@ addopts = "-ra"
 pythonVersion = "3.11"
 venvPath = "."
 venv = ".venv"
-include = ["."]
+include = ["thestrat", "typings", "scripts/check_typing.py", "tests"]
 typeCheckingMode = "strict"
 enableTypeIgnoreComments = false
 

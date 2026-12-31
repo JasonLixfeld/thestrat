@@ -6,6 +6,7 @@ from typing import Never
 
 import polars as pl
 import pytest
+from test_classification_ohlc import is_bar
 from test_sessions import bars, utc
 
 from thestrat import DEFAULT_TIMEFRAMES, BarDict, TheStrat, session_for
@@ -173,7 +174,9 @@ def test_scalar_kinds_parity_and_no_history() -> None:
     vector = s.classify(frame)
     previous = vector.row(0, named=True)
     current = vector.row(1, named=True)
-    scalar = s.classify.scalar(kind="bar", bar=BarDict(**current), prior=BarDict(**previous))
+    bar = current
+    assert is_bar(bar) and is_bar(previous)
+    scalar = s.classify.scalar(kind="bar", bar=bar, prior=previous)
     for field in ["scenario", "color", "shape", "in_force"]:
         assert scalar[field] == current[field]
     assert set(scalar) == set(current)

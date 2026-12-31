@@ -5,7 +5,7 @@ futures only). Calendar queries are supported from 1900 through 2100.
 FX has no preset because no product-specific calendar has been selected.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
@@ -132,6 +132,14 @@ def _schedule_frame(result: object) -> pl.DataFrame:
     if not isinstance(result, pl.DataFrame) or result.schema != SCHEDULE_SCHEMA:
         raise ValueError("schedule must return the exact UTC microsecond schedule schema")
     return result
+
+
+def schedule_rows(schedule: pl.DataFrame) -> Iterator[ScheduleRow]:
+    for row in schedule.iter_rows(named=True):
+        opened, closed, left, right = (row[name] for name in SCHEDULE_SCHEMA)
+        assert isinstance(opened, datetime) and isinstance(closed, datetime)
+        assert isinstance(left, datetime) and isinstance(right, datetime)
+        yield opened, closed, left, right
 
 
 def segments(session: Session, start: datetime, end: datetime) -> pl.DataFrame:
