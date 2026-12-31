@@ -1,11 +1,21 @@
 """OHLC-only classification does not require or synthesize volume."""
 
 from datetime import UTC, datetime, timedelta
+from typing import TypeGuard
 
 import polars as pl
 import pytest
 
 from thestrat import BarDict, TheStrat, session_for
+
+
+def is_bar(row: dict[str, object]) -> TypeGuard[BarDict]:
+    return (
+        isinstance(row["timestamp"], datetime)
+        and isinstance(row["symbol"], str | None)
+        and isinstance(row["timeframe"], str)
+        and all(isinstance(row[key], float) for key in ("open", "high", "low", "close"))
+    )
 
 
 def ohlc() -> pl.DataFrame:
@@ -46,9 +56,9 @@ def test_classification_preserves_unused_volume_metadata(values: list[str | floa
 def test_scalar_whole_bar_matches_ohlc_frame_without_volume() -> None:
     strat = TheStrat(session=session_for("equity_us"))
     source = ohlc()
-    scalar = strat.classify.scalar(
-        kind="bar", bar=BarDict(**source.row(1, named=True)), prior=BarDict(**source.row(0, named=True))
-    )
+    current, previous = source.row(1, named=True), source.row(0, named=True)
+    assert is_bar(current) and is_bar(previous)
+    scalar = strat.classify.scalar(kind="bar", bar=current, prior=previous)
     vector = strat.classify(source).row(1, named=True)
     assert "volume" not in scalar
     for field in ("scenario", "color", "shape", "in_force"):
@@ -57,7 +67,8 @@ def test_scalar_whole_bar_matches_ohlc_frame_without_volume() -> None:
 
 def test_scalar_whole_bar_preserves_unused_supplied_volume() -> None:
     strat = TheStrat(session=session_for("equity_us"))
-    row = BarDict(**ohlc().row(0, named=True))
+    row = ohlc().row(0, named=True)
+    assert is_bar(row)
     row["volume"] = "unavailable"
     result = strat.classify.scalar(kind="bar", bar=row)
     assert "volume" in result

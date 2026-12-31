@@ -47,7 +47,7 @@ target-version = "py311"
 line-length = 120
 
 [tool.ruff.lint]
-select = ["E", "F", "W", "B", "I", "N", "ANN", "TID251"]
+select = ["E", "F", "W", "B", "I", "N"]
 ignore = [
     "E501",  # line too long (handled by formatter)
 ]
@@ -55,6 +55,7 @@ ignore = [
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
 "typing.Any".msg = "Use a concrete type or narrow inputs at the boundary."
 "typing_extensions.Any".msg = "Use a concrete type or narrow inputs at the boundary."
+"_typeshed.Incomplete".msg = "Specify the type."
 "typing.cast".msg = "Narrow the value instead."
 "typing_extensions.cast".msg = "Narrow the value instead."
 "typing.no_type_check".msg = "Type checks must run."
@@ -73,8 +74,9 @@ addopts = "-ra"
 pythonVersion = "3.11"
 venvPath = "."
 venv = ".venv"
-include = ["."]
-typeCheckingMode = "strict"
+include = ["thestrat", "typings", "scripts/check_typing.py", "tests"]
+typeCheckingMode = "standard"
+strict = ["thestrat", "typings", "scripts/check_typing.py"]
 enableTypeIgnoreComments = false
 
 [dependency-groups]

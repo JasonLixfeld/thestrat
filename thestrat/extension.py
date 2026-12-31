@@ -1,7 +1,7 @@
 """Extending higher-timeframe rows the caller already loaded with new source minutes."""
 
 from math import isclose
-from typing import TypedDict
+from typing import TypedDict, TypeGuard
 
 import polars as pl
 
@@ -58,6 +58,15 @@ class WindowStats(TypedDict):
     new_low: float
     new_close: float
     new_volume: float
+
+
+def is_window_stats(row: dict[str, object]) -> TypeGuard[WindowStats]:
+    return (
+        isinstance(row["retained"], int)
+        and all(isinstance(row[f"{group}_{name}"], float) for group in ("held", "new") for name in PRICES)
+        and isinstance(row["old_volume"], float)
+        and all(isinstance(row[f"old_{name}"], float | None) for name in ("open", "high", "low", "close"))
+    )
 
 
 def extend_window(window: WindowStats) -> dict[str, float]:

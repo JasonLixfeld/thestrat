@@ -8,7 +8,7 @@ import polars as pl
 
 from thestrat.classifier import Classifier
 from thestrat.coverage import SourceCoverage
-from thestrat.extension import WindowStats, extend_window, tag_prior, window_stats
+from thestrat.extension import extend_window, is_window_stats, tag_prior, window_stats
 from thestrat.frames import KEY, PRICES, SCHEMA, normalize, targets
 from thestrat.mixed import calculate_mixed
 from thestrat.sessions import Session
@@ -76,8 +76,10 @@ class TheStrat:
         )
         outputs = [tagged.select(list(SCHEMA))]
         if tagged.height:
-            start: datetime = tagged.select(pl.col("timestamp").min()).item()
-            end: datetime = tagged.select(pl.col("timestamp").max()).item() + timedelta(minutes=1)
+            start = tagged["timestamp"].min()
+            last = tagged["timestamp"].max()
+            assert isinstance(start, datetime) and isinstance(last, datetime)
+            end = last + timedelta(minutes=1)
             boundaries, schedule = self._calendar().intervals(
                 start, end, tuple(tf for tf in self.timeframes if tf != "1min")
             )
@@ -136,15 +138,13 @@ class TheStrat:
             pl.lit(tf).alias("timeframe"),
             *(pl.col(f"new_{n}").alias(n) for n in PRICES),
         )
-        extended = [
-            {
-                "symbol": window["symbol"],
-                "timestamp": window["__window"],
-                "timeframe": tf,
-                **extend_window(WindowStats(**window)),
-            }
-            for window in stats.filter(pl.col("held_open").is_not_null() & pl.col("touched")).iter_rows(named=True)
-        ]
+        extended: list[dict[str, object]] = []
+        changed = stats.filter(pl.col("held_open").is_not_null() & pl.col("touched"))
+        for window in changed.iter_rows(named=True):
+            symbol, timestamp = window["symbol"], window["__window"]
+            assert isinstance(symbol, str | None) and isinstance(timestamp, datetime)
+            assert is_window_stats(window)
+            extended.append({"symbol": symbol, "timestamp": timestamp, "timeframe": tf, **extend_window(window)})
         return pl.concat([bars, pl.DataFrame(extended, schema=SCHEMA)]) if extended else bars
 
     def _calendar(self) -> WindowCache:

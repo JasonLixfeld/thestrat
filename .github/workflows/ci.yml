@@ -33,9 +33,31 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
       - uses: astral-sh/setup-uv@v7
+      - name: Check production code with the merge parent's typing rules
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: |
+          base=$(git rev-parse --verify HEAD^1)
+          trusted=$(mktemp -d)
+          mkdir "$trusted/code"
+          git archive "$base" scripts/check_typing.py | tar -x -C "$trusted"
+          git archive "$base" pyproject.toml uv.lock | tar -x -C "$trusted/code"
+          uv sync --directory "$trusted/code" --locked --all-extras --no-install-project
+          git ls-files -z -- thestrat typings scripts/check_typing.py \
+            ':!**/pyproject.toml' ':!**/pyrightconfig.json' ':!**/ruff.toml' ':!**/.ruff.toml' |
+            git checkout-index -z --stdin --prefix="$trusted/code/"
+          cd "$trusted/code"
+          git init -q
+          git add -f thestrat typings scripts/check_typing.py
+          export PATH="$PWD/.venv/bin:$PATH" PYTHONSAFEPATH=1
+          python -I "$trusted/scripts/check_typing.py"
       - run: uv sync --locked --all-extras
-      - run: uv run --no-sync python scripts/check_typing.py
+      - run: PYTHONSAFEPATH=1 uv run --no-sync python -I scripts/check_typing.py
+      - run: uv run --no-sync python -I -m pyright
       - run: uv run --no-sync python -m pytest -q
 
   secrets:
