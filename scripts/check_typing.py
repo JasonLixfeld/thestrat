@@ -3,38 +3,23 @@ import re
 import subprocess
 import sys
 import tokenize
-import tomllib
 from collections.abc import Iterator
 from pathlib import Path
-from typing import TypeGuard
-
-
-def is_list(value: object) -> TypeGuard[list[object]]:
-    return isinstance(value, list)
 
 
 def python_files() -> Iterator[str]:
-    with Path("pyproject.toml").open("rb") as config:
-        roots: object = tomllib.load(config)["tool"]["pyright"]["include"]
-    if not is_list(roots) or not roots:
-        raise ValueError("Pyright needs a list of source paths")
-    paths: list[str] = []
-    for root in roots:
-        if not isinstance(root, str) or not root:
-            raise ValueError("Invalid Pyright source path")
-        paths.append(root)
     files = subprocess.check_output(
-        ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", *paths]
+        ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ".", ":!experiments/"]
     )
     for name in files.decode().split("\0"):
         if not name:
             continue
-        if name.endswith((".py", ".pyi")):
-            yield name
+        if name.endswith((".py", ".pyi", ".pyw")):
+            yield f"./{name}"
         else:
             with Path(name).open("rb") as source:
                 if re.match(rb"^#!.*\bpython[0-9.]*\b", source.readline(512)):
-                    yield name
+                    yield f"./{name}"
 
 
 def module_name(path: str) -> str:
