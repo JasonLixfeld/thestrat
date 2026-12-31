@@ -43,6 +43,8 @@ def module_name(path: str) -> str:
 
 class Aliases:
     def __init__(self, trees: dict[str, ast.Module]) -> None:
+        self.modules = {module_name(path) for path in trees}
+        self.packages = {module_name(path) for path in trees if Path(path).stem == "__init__"}
         self.bindings: dict[str, str] = {}
         self.parents: dict[str, str] = {}
         self.scopes: dict[tuple[str, int], str] = {}
@@ -55,21 +57,36 @@ class Aliases:
                     continue
                 owner = f"{module}:{scope.lineno}"
                 self.parents[owner] = self.scopes.get((module, scope.lineno), module)
+                args = scope.args
+                for arg in (*args.posonlyargs, *args.args, *args.kwonlyargs, args.vararg, args.kwarg):
+                    if arg is not None:
+                        self.bindings[f"{owner}.{arg.arg}"] = ""
                 for line in range(scope.lineno + 1, (scope.end_lineno or scope.lineno) + 1):
                     self.scopes[module, line] = owner
                 self.collect(owner, package, scope.body)
+
+    def absolute_import(self, package: str, name: str) -> str:
+        while package in self.packages:
+            package = package.rpartition(".")[0]
+        if package and f"{package}.{name.split('.')[0]}" in self.modules:
+            return f"{package}.{name}"
+        return name
 
     def collect(self, module: str, package: str, body: list[ast.stmt]) -> None:
         for node in body:
             if isinstance(node, ast.Import):
                 for item in node.names:
                     local = item.asname or item.name.split(".")[0]
-                    self.bindings[f"{module}.{local}"] = item.name if item.asname else local
+                    self.bindings[f"{module}.{local}"] = self.absolute_import(
+                        package, item.name if item.asname else local
+                    )
             elif isinstance(node, ast.ImportFrom):
                 prefix = node.module or ""
                 if node.level:
                     parents = package.split(".")[: len(package.split(".")) + 1 - node.level]
                     prefix = ".".join([*parents, prefix]).rstrip(".")
+                else:
+                    prefix = self.absolute_import(package, prefix)
                 for item in node.names:
                     self.bindings[f"{module}.{item.asname or item.name}"] = f"{prefix}.{item.name}"
             elif isinstance(node, ast.If):
