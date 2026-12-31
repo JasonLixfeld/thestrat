@@ -8,11 +8,11 @@ import pytest
 from thestrat import SESSIONS, InstrumentType, ScheduleRangeError, Session, TheStrat, session_for
 
 
-def utc(y, m, d, h=0, minute=0):
+def utc(y: int, m: int, d: int, h: int = 0, minute: int = 0) -> datetime:
     return datetime(y, m, d, h, minute, tzinfo=UTC)
 
 
-def bars(timestamps):
+def bars(timestamps: list[datetime]) -> pl.DataFrame:
     return pl.DataFrame(
         {
             "timestamp": timestamps,
@@ -29,13 +29,13 @@ def bars(timestamps):
     "kind,tz,minutes",
     [("equity_us", "America/New_York", 570), ("futures_cme", "America/New_York", 1080), ("crypto", "UTC", 0)],
 )
-def test_presets(kind, tz, minutes):
+def test_presets(kind: str, tz: str, minutes: int) -> None:
     session = session_for(kind)
     assert session == SESSIONS[InstrumentType(kind)]
     assert (session.timezone, session.anchor_minutes) == (tz, minutes)
 
 
-def test_fx_requires_product_calendar():
+def test_fx_requires_product_calendar() -> None:
     with pytest.raises(ValueError, match="explicit Session"):
         session_for("fx")
 
@@ -44,7 +44,7 @@ def test_fx_requires_product_calendar():
     "anchor,expected",
     [(570, [utc(2026, 6, 8, 13, 30), utc(2026, 6, 8, 17, 30)]), (540, [utc(2026, 6, 8, 13), utc(2026, 6, 8, 17)])],
 )
-def test_four_hour_anchor_and_close_clipping(anchor, expected):
+def test_four_hour_anchor_and_close_clipping(anchor: int, expected: list[datetime]) -> None:
     regular = session_for("equity_us")
     s = TheStrat(
         session=Session(regular.timezone, anchor, regular.schedule),
@@ -68,7 +68,7 @@ def test_four_hour_anchor_and_close_clipping(anchor, expected):
     assert s.bars.filter(pl.col("timeframe") == "1min").height == 3
 
 
-def test_early_close_holiday_weekend_and_forward_lookup():
+def test_early_close_holiday_weekend_and_forward_lookup() -> None:
     s = TheStrat(session=session_for("equity_us"), timeframes=["4h"])
     # Thanksgiving closed; Friday closes 13:00 ET, so no 13:30 4h start.
     s.bars = bars([utc(2026, 11, 26, 15), utc(2026, 11, 27, 14, 30), utc(2026, 11, 27, 17, 59), utc(2026, 11, 27, 18)])
@@ -78,7 +78,7 @@ def test_early_close_holiday_weekend_and_forward_lookup():
     assert s.window(utc(2026, 11, 28, 12), after=1)["window_start"].to_list() == [utc(2026, 11, 30, 14, 30)]
 
 
-def test_futures_midnight_and_break():
+def test_futures_midnight_and_break() -> None:
     s = TheStrat(
         session=session_for("futures_cme"),
         timeframes=["1d"],
@@ -92,14 +92,14 @@ def test_futures_midnight_and_break():
 
 
 @pytest.mark.parametrize("opened", [utc(2025, 3, 9, 22), utc(2025, 11, 2, 23)])
-def test_futures_dst_open_wall_clock(opened):
+def test_futures_dst_open_wall_clock(opened: datetime) -> None:
     s = TheStrat(
         session=session_for("futures_cme"), timeframes=["1d"], bars=bars([opened, opened + timedelta(hours=5)])
     )
     assert s.aggregate()["timestamp"].to_list() == [opened]
 
 
-def test_calendar_period_not_split_by_sessions():
+def test_calendar_period_not_split_by_sessions() -> None:
     s = TheStrat(
         session=session_for("equity_us"),
         timeframes=["1w", "1m", "1q", "1y"],
@@ -115,7 +115,7 @@ def test_calendar_period_not_split_by_sessions():
     ]
 
 
-def test_crypto_weekend_and_naive_storage():
+def test_crypto_weekend_and_naive_storage() -> None:
     s = TheStrat(
         session=session_for("crypto"),
         timeframes=["1d"],
@@ -126,24 +126,23 @@ def test_crypto_weekend_and_naive_storage():
     assert result.schema["timestamp"] == pl.Datetime("us", "UTC")
 
 
-def test_calendar_range_error():
+def test_calendar_range_error() -> None:
     s = TheStrat(session=session_for("equity_us"))
     with pytest.raises(ScheduleRangeError):
         s.window(utc(2200, 1, 1))
 
 
-def test_session_configuration_validation_and_frozen():
+def test_session_configuration_validation_and_frozen() -> None:
     with pytest.raises(ValueError):
         Session("UTC", True, session_for("crypto").schedule)
-    with pytest.raises((AttributeError, Exception)):
-        session_for("crypto").anchor_minutes = 60  # type: ignore[misc]
+    pytest.raises((AttributeError, Exception), setattr, session_for("crypto"), "anchor_minutes", 60)
     regular = session_for("equity_us")
     s = TheStrat(session=Session(regular.timezone, 600, regular.schedule), bars=bars([utc(2026, 6, 8, 15)]))
     with pytest.raises(ValueError, match="anchor"):
         s.aggregate()
 
 
-def test_session_value_equality_and_inequality():
+def test_session_value_equality_and_inequality() -> None:
     schedule = session_for("crypto").schedule
     assert Session("UTC", 0, schedule) == Session("UTC", 0, schedule)
     assert Session("UTC", 0, schedule) != Session("UTC", 60, schedule)

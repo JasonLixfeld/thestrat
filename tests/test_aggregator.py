@@ -5,7 +5,7 @@ import polars as pl
 from thestrat import TheStrat, session_for
 
 
-def _make_daily_bars(days: list[tuple]) -> pl.DataFrame:
+def _make_daily_bars(days: list[tuple[str, float, float, float, float, float]]) -> pl.DataFrame:
     """Helper: create a Polars DataFrame of daily bars.
     Each tuple: (date_str, open, high, low, close, volume)
     """
@@ -24,7 +24,7 @@ def _make_daily_bars(days: list[tuple]) -> pl.DataFrame:
     )
 
 
-def test_aggregate_daily_from_intraday():
+def test_aggregate_daily_from_intraday() -> None:
     """Aggregates intraday bars into daily bars (UTC midnight-aligned)."""
     # Two days, three intraday bars each
     bars = pl.DataFrame(
@@ -89,7 +89,7 @@ def test_aggregate_daily_from_intraday():
     assert day2["volume"] == 300.0
 
 
-def test_aggregate_weekly():
+def test_aggregate_weekly() -> None:
     """Aggregates daily bars into weekly bars (Monday-aligned)."""
     bars = _make_daily_bars(
         [
@@ -110,7 +110,7 @@ def test_aggregate_weekly():
     assert row["volume"] == 6000.0
 
 
-def test_aggregate_monthly():
+def test_aggregate_monthly() -> None:
     bars = _make_daily_bars(
         [
             ("2026-04-01T20:00:00", 100.0, 105.0, 99.0, 104.0, 1000.0),
@@ -128,7 +128,7 @@ def test_aggregate_monthly():
     assert april["volume"] == 2200.0
 
 
-def test_aggregate_quarterly():
+def test_aggregate_quarterly() -> None:
     bars = _make_daily_bars(
         [
             ("2026-01-15T20:00:00", 100.0, 105.0, 99.0, 104.0, 1000.0),
@@ -140,7 +140,7 @@ def test_aggregate_quarterly():
     assert len(result) == 2
 
 
-def test_aggregate_yearly():
+def test_aggregate_yearly() -> None:
     bars = _make_daily_bars(
         [
             ("2025-06-15T20:00:00", 100.0, 105.0, 99.0, 104.0, 1000.0),
@@ -151,7 +151,7 @@ def test_aggregate_yearly():
     assert len(result) == 2
 
 
-def _make_5sec_bars(entries: list[tuple]) -> pl.DataFrame:
+def _make_5sec_bars(entries: list[tuple[str, float, float, float, float, float]]) -> pl.DataFrame:
     """Helper: create 5sec bars. Each tuple: (iso_timestamp, open, high, low, close, volume)"""
     return (
         pl.DataFrame(
@@ -179,7 +179,7 @@ def _make_5sec_bars(entries: list[tuple]) -> pl.DataFrame:
     )
 
 
-def test_aggregate_empty():
+def test_aggregate_empty() -> None:
     bars = pl.DataFrame(
         schema={
             "timestamp": pl.Datetime("us", "UTC"),
@@ -194,7 +194,7 @@ def test_aggregate_empty():
     assert len(result) == 0
 
 
-def test_aggregate_1min_from_5sec():
+def test_aggregate_1min_from_5sec() -> None:
     """12 x 5sec bars -> 1 x 1min bar."""
     bars = _make_5sec_bars(
         [(f"2026-04-07T13:30:{s:02d}", 100.0 + s, 101.0 + s, 99.0, 100.5 + s, 1000.0) for s in range(0, 60, 5)]
@@ -207,9 +207,9 @@ def test_aggregate_1min_from_5sec():
     assert row["volume"] == 12000.0
 
 
-def test_aggregate_5min_from_5sec():
+def test_aggregate_5min_from_5sec() -> None:
     """5sec bars spanning 10 minutes -> 2 x 5min bars."""
-    bars_list = []
+    bars_list: list[tuple[str, float, float, float, float, float]] = []
     for minute in range(30, 40):
         for s in range(0, 60, 5):
             bars_list.append((f"2026-04-07T13:{minute}:{s:02d}", 100.0, 101.0, 99.0, 100.0, 100.0))
@@ -218,7 +218,7 @@ def test_aggregate_5min_from_5sec():
     assert len(result) == 2
 
 
-def test_aggregate_1h_equity_offset():
+def test_aggregate_1h_equity_offset() -> None:
     """1h bars with equity offset: boundaries at :30."""
     bars = _make_5sec_bars(
         [
@@ -233,7 +233,7 @@ def test_aggregate_1h_equity_offset():
     assert len(result) == 2  # 13:30-14:29 and 14:30+
 
 
-def test_aggregate_1h_no_offset():
+def test_aggregate_1h_no_offset() -> None:
     """1h bars without offset: boundaries at :00."""
     bars = _make_5sec_bars(
         [
@@ -246,7 +246,7 @@ def test_aggregate_1h_no_offset():
     assert len(result) == 2
 
 
-def test_aggregate_4h_equity_offset():
+def test_aggregate_4h_equity_offset() -> None:
     bars = _make_5sec_bars(
         [
             ("2026-04-07T13:30:00", 100.0, 101.0, 99.0, 100.0, 100.0),
@@ -258,7 +258,7 @@ def test_aggregate_4h_equity_offset():
     assert len(result) == 2
 
 
-def test_aggregate_6h():
+def test_aggregate_6h() -> None:
     bars = _make_5sec_bars(
         [
             ("2026-04-07T00:00:00", 100.0, 101.0, 99.0, 100.0, 100.0),
@@ -270,7 +270,7 @@ def test_aggregate_6h():
     assert len(result) == 2
 
 
-def test_aggregate_12h():
+def test_aggregate_12h() -> None:
     bars = _make_5sec_bars(
         [
             ("2026-04-07T00:00:00", 100.0, 101.0, 99.0, 100.0, 100.0),
@@ -282,7 +282,7 @@ def test_aggregate_12h():
     assert len(result) == 2
 
 
-def test_existing_daily_aggregation_still_works():
+def test_existing_daily_aggregation_still_works() -> None:
     """Verify existing daily+ aggregation (1w, 1m, 1q, 1y) still works with new signature."""
     bars = _make_daily_bars(
         [

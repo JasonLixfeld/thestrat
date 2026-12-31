@@ -2,18 +2,36 @@
 
 from collections.abc import Sequence
 from datetime import datetime, timedelta
-from typing import Literal, cast
+from typing import Literal
 
 import polars as pl
 
 from thestrat.classifier import Classifier
 from thestrat.coverage import SourceCoverage
-from thestrat.extension import extend_window, tag_prior, window_stats
+from thestrat.extension import WindowStats, extend_window, tag_prior, window_stats
 from thestrat.frames import KEY, PRICES, SCHEMA, normalize, targets
 from thestrat.mixed import calculate_mixed
 from thestrat.sessions import Session
 from thestrat.types import DEFAULT_TIMEFRAMES, Timeframe
 from thestrat.windows import WindowCache
+
+
+def _session(session: object) -> Session:
+    if not isinstance(session, Session):
+        raise ValueError("session must be a Session")
+    return session
+
+
+def _validate_mode(mode: str) -> None:
+    if mode == "delta":
+        raise NotImplementedError("delta ingestion is not implemented")
+    if mode != "snapshot":
+        raise ValueError("mode must be snapshot")
+
+
+def _validate_count(name: str, value: object) -> None:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise ValueError(f"{name} must be a nonnegative integer")
 
 
 class TheStrat:
@@ -24,12 +42,10 @@ class TheStrat:
         timeframes: Sequence[Timeframe | str] = DEFAULT_TIMEFRAMES,
         bars: pl.DataFrame | None = None,
     ) -> None:
-        if not isinstance(session, Session):
-            raise ValueError("session must be a Session")
-        self.session = session
-        self.timeframes = targets(timeframes)
-        self.bars = pl.DataFrame(schema=SCHEMA) if bars is None else bars
-        self.classify = Classifier()
+        self.session: Session = _session(session)
+        self.timeframes: tuple[str, ...] = targets(timeframes)
+        self.bars: pl.DataFrame = pl.DataFrame(schema=SCHEMA) if bars is None else bars
+        self.classify: Classifier = Classifier()
         self._windows = WindowCache(session)
 
     def aggregate(
@@ -40,10 +56,7 @@ class TheStrat:
         coverage: SourceCoverage | None = None,
         through: datetime | None = None,
     ) -> pl.DataFrame:
-        if mode == "delta":
-            raise NotImplementedError("delta ingestion is not implemented")
-        if mode != "snapshot":
-            raise ValueError("mode must be snapshot")
+        _validate_mode(mode)
         if coverage is None and through is not None:
             raise ValueError("through requires explicit SourceCoverage")
         current = normalize(self.bars)
@@ -63,10 +76,8 @@ class TheStrat:
         )
         outputs = [tagged.select(list(SCHEMA))]
         if tagged.height:
-            start, end = (
-                cast(datetime, tagged["timestamp"].min()),
-                cast(datetime, tagged["timestamp"].max()) + timedelta(minutes=1),
-            )
+            start: datetime = tagged.select(pl.col("timestamp").min()).item()
+            end: datetime = tagged.select(pl.col("timestamp").max()).item() + timedelta(minutes=1)
             boundaries, schedule = self._calendar().intervals(
                 start, end, tuple(tf for tf in self.timeframes if tf != "1min")
             )
@@ -130,7 +141,7 @@ class TheStrat:
                 "symbol": window["symbol"],
                 "timestamp": window["__window"],
                 "timeframe": tf,
-                **extend_window(window),
+                **extend_window(WindowStats(**window)),
             }
             for window in stats.filter(pl.col("held_open").is_not_null() & pl.col("touched")).iter_rows(named=True)
         ]
@@ -172,6 +183,5 @@ class TheStrat:
     ) -> pl.DataFrame:
         selected = self.timeframes if timeframes is None else targets(timeframes)
         for name, value in (("before", before), ("after", after)):
-            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
-                raise ValueError(f"{name} must be a nonnegative integer")
+            _validate_count(name, value)
         return self._calendar().geometry(timestamp, selected, before, after)

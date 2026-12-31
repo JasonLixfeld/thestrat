@@ -7,10 +7,10 @@ import polars as pl
 from thestrat.coverage import SourceCoverage
 from thestrat.frames import KEY, SCHEMA
 from thestrat.types import DEFAULT_TIMEFRAMES
-from thestrat.windows import WindowCache
+from thestrat.windows import Interval, RangeKey, Window, WindowCache
 
-Interval = tuple[datetime, datetime]
 Tile = tuple[str, datetime, list[Interval]]
+Selection = tuple[str, datetime, str, datetime, datetime]
 
 
 def _overlaps(left: list[Interval], right: list[Interval]) -> bool:
@@ -61,18 +61,19 @@ def _complete_cover(pieces: list[Interval], tiles: list[Tile]) -> list[Tile]:
     cursor: datetime | None = pieces[0][0]
     if cursor not in reachable:
         raise ValueError("incomplete compatible source cover; supply complete non-interleaved canonical children")
-    result = []
+    result: list[Tile] = []
     while cursor is not None:
         tile, cursor = chosen[cursor]
         result.append(tile)
     return result
 
 
-def _declaration(frame: pl.DataFrame, times: tuple[str, ...]) -> pl.DataFrame:
+def _declaration(frame: object, times: tuple[str, ...]) -> pl.DataFrame:
     required = {"symbol", "timeframe", *times}
     if not isinstance(frame, pl.DataFrame) or set(frame.columns) != required:
         raise ValueError(f"coverage frame requires exactly {sorted(required)}")
-    if frame.schema["symbol"] not in (pl.String, pl.Null) or frame.schema["timeframe"] != pl.String:
+    symbol = frame.schema["symbol"]
+    if (symbol != pl.String and symbol != pl.Null) or frame.schema["timeframe"] != pl.String:
         raise ValueError("coverage symbol/timeframe must be strings (symbol may be null)")
     for name in times:
         dtype = frame.schema[name]
@@ -91,6 +92,16 @@ def _declaration(frame: pl.DataFrame, times: tuple[str, ...]) -> pl.DataFrame:
     return result
 
 
+def _source_minute(coverage: object, through: object) -> datetime:
+    if not isinstance(coverage, SourceCoverage):
+        raise ValueError("coverage must be SourceCoverage")
+    if not isinstance(through, datetime) or through.tzinfo is None or through.utcoffset() is None:
+        raise ValueError("through must be an aware source-minute start")
+    if through.second or through.microsecond:
+        raise ValueError("through must be an exact source-minute start")
+    return through.astimezone(UTC)
+
+
 def calculate_mixed(
     current: pl.DataFrame,
     incoming: pl.DataFrame,
@@ -100,13 +111,7 @@ def calculate_mixed(
     calendar: WindowCache,
 ) -> tuple[pl.DataFrame, pl.DataFrame]:
     """Validate a final source set and reduce it without retaining derived rows."""
-    if not isinstance(coverage, SourceCoverage):
-        raise ValueError("coverage must be SourceCoverage")
-    if not isinstance(through, datetime) or through.tzinfo is None or through.utcoffset() is None:
-        raise ValueError("through must be an aware source-minute start")
-    if through.second or through.microsecond:
-        raise ValueError("through must be an exact source-minute start")
-    through = through.astimezone(UTC)
+    through = _source_minute(coverage, through)
     cutoff = through + timedelta(minutes=1)
     intervals = _declaration(coverage.intervals, ("start", "end"))
     expected = _declaration(coverage.expected_keys, ("timestamp",))
@@ -121,7 +126,7 @@ def calculate_mixed(
     geometry = calendar.geometry(through, timeframes)
     if geometry.height != len(timeframes):
         raise ValueError("through must fall inside an eligible session segment")
-    requested = {
+    requested: dict[str, Window] = {
         row["timeframe"]: (
             row["window_start"],
             [(p["start"], min(p["end"], cutoff)) for p in row["segments"] if p["start"] < cutoff],
@@ -129,8 +134,8 @@ def calculate_mixed(
         for row in geometry.iter_rows(named=True)
     }
     # Identical coverage shapes share planning across symbols within this call.
-    plans: dict[tuple, tuple[list[Tile], list[tuple]]] = {}
-    mappings = []
+    plans: dict[tuple[RangeKey, ...], tuple[list[Tile], list[Selection]]] = {}
+    mappings: list[tuple[str | None, *Selection]] = []
     declarations = intervals.partition_by("symbol", as_dict=True, maintain_order=True)
     symbols = set(intervals["symbol"])
     if set(candidate["symbol"]) - symbols:
@@ -147,7 +152,7 @@ def calculate_mixed(
             for tf, ranges in by_grain.items():
                 if any(left[1] > right[0] for left, right in zip(ranges, ranges[1:], strict=False)):
                     raise ValueError("overlapping coverage intervals within a symbol/timeframe")
-                windows = {}
+                windows: dict[datetime, list[Interval]] = {}
                 for start, end in ranges:
                     windows.update(calendar.source_windows(tf, start, end))
                 for label, pieces in sorted(windows.items()):
@@ -158,7 +163,7 @@ def calculate_mixed(
                     if pieces[-1][1] > cutoff:
                         raise ValueError("forming/future higher-timeframe source is not a closed summary")
                     tiles.append((tf, label, pieces))
-            selections = []
+            selections: list[Selection] = []
             for target_tf, (label, pieces) in requested.items():
                 for child_tf, child_label, child_pieces in _complete_cover(pieces, tiles):
                     selections.append((child_tf, child_label, target_tf, label, child_pieces[0][0]))

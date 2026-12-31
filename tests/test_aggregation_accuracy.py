@@ -5,6 +5,7 @@ across all timeframes using both monotonic and non-monotonic price patterns.
 """
 
 from datetime import UTC, date, datetime, timedelta
+from typing import Protocol
 
 import polars as pl
 import pytest
@@ -28,7 +29,7 @@ def _make_monotonic_intraday() -> pl.DataFrame:
 
     Note: minute m=0 produces low=-0.5 (negative prices are acceptable in synthetic test data).
     """
-    rows = []
+    rows: list[dict[str, datetime | float]] = []
     for m in range(390):
         for j in range(12):
             ts = BASE_UTC + timedelta(minutes=m, seconds=j * 5)
@@ -70,8 +71,8 @@ def _make_daily_5y() -> tuple[pl.DataFrame, dict[str, int]]:
     """
     start = date(2021, 1, 4)  # Monday
     end = date(2026, 1, 2)  # Friday
-    rows = []
-    lookup = {}
+    rows: list[dict[str, datetime | float]] = []
+    lookup: dict[str, int] = {}
     d = 0
     current = start
     while current <= end:
@@ -93,7 +94,7 @@ def _make_daily_5y() -> tuple[pl.DataFrame, dict[str, int]]:
     return pl.DataFrame(rows), lookup
 
 
-def _expected_window(s: int, e: int) -> dict:
+def _expected_window(s: int, e: int) -> dict[str, float]:
     """Compute expected OHLCV for a monotonic intraday window spanning minutes s..e."""
     return {
         "open": float(s),
@@ -104,7 +105,7 @@ def _expected_window(s: int, e: int) -> dict:
     }
 
 
-def _expected_daily_window(s: int, e: int) -> dict:
+def _expected_daily_window(s: int, e: int) -> dict[str, float]:
     """Compute expected OHLCV for a daily window spanning day sequences s..e."""
     return {
         "open": float(s),
@@ -115,14 +116,21 @@ def _expected_daily_window(s: int, e: int) -> dict:
     }
 
 
-def _assert_ohlcv(row: dict, expected: dict, label: str = "") -> None:
+class _Approx(Protocol):
+    def approx(self, expected: float, /) -> object: ...
+
+
+comparison: _Approx = pytest
+
+
+def _assert_ohlcv(row: dict[str, object], expected: dict[str, float], label: str = "") -> None:
     """Assert OHLCV values match expected, with helpful error messages."""
     prefix = f"{label}: " if label else ""
-    assert row["open"] == pytest.approx(expected["open"]), f"{prefix}open mismatch"
-    assert row["high"] == pytest.approx(expected["high"]), f"{prefix}high mismatch"
-    assert row["low"] == pytest.approx(expected["low"]), f"{prefix}low mismatch"
-    assert row["close"] == pytest.approx(expected["close"]), f"{prefix}close mismatch"
-    assert row["volume"] == pytest.approx(expected["volume"]), f"{prefix}volume mismatch"
+    assert row["open"] == comparison.approx(expected["open"]), f"{prefix}open mismatch"
+    assert row["high"] == comparison.approx(expected["high"]), f"{prefix}high mismatch"
+    assert row["low"] == comparison.approx(expected["low"]), f"{prefix}low mismatch"
+    assert row["close"] == comparison.approx(expected["close"]), f"{prefix}close mismatch"
+    assert row["volume"] == comparison.approx(expected["volume"]), f"{prefix}volume mismatch"
 
 
 # -- Module-scoped fixtures --
@@ -141,7 +149,7 @@ def daily_5y() -> tuple[pl.DataFrame, dict[str, int]]:
 # -- Non-Monotonic Correctness Tests --
 
 
-def test_inverted_v_first_last_vs_min_max():
+def test_inverted_v_first_last_vs_min_max() -> None:
     """Non-monotonic data: verifies open=first (not min), close=last (not max),
     high=max (not last), low=min (not first)."""
     bars = pl.DataFrame(
@@ -198,7 +206,7 @@ def test_inverted_v_first_last_vs_min_max():
     assert row["volume"] == 5000.0
 
 
-def test_non_monotonic_multi_window_isolation():
+def test_non_monotonic_multi_window_isolation() -> None:
     """Two adjacent 5min windows: ascending then descending. Values don't leak across."""
     bars = pl.DataFrame(
         [
@@ -304,7 +312,7 @@ def test_non_monotonic_multi_window_isolation():
     assert w2["volume"] == 1000.0
 
 
-def test_non_monotonic_1h_equity_offset():
+def test_non_monotonic_1h_equity_offset() -> None:
     """Non-monotonic prices across two 1h equity-offset windows."""
     bars = pl.DataFrame(
         [
@@ -381,7 +389,7 @@ def test_non_monotonic_1h_equity_offset():
 # -- Full Day Intraday Tests --
 
 
-def test_unsupported_timeframe_raises():
+def test_unsupported_timeframe_raises() -> None:
     """Unsupported timeframe string raises ValueError."""
     bars = pl.DataFrame(
         [
@@ -422,15 +430,15 @@ INTRADAY_CASES = [
     ids=[f"{tf}{'_offset' if off else ''}" for tf, off, *_ in INTRADAY_CASES],
 )
 def test_full_day_intraday(
-    monotonic_intraday_bars,
-    timeframe,
-    equity_offset,
-    expected_windows,
-    first_s,
-    first_e,
-    last_s,
-    last_e,
-):
+    monotonic_intraday_bars: pl.DataFrame,
+    timeframe: str,
+    equity_offset: bool,
+    expected_windows: int,
+    first_s: int,
+    first_e: int,
+    last_s: int,
+    last_e: int,
+) -> None:
     """Full trading day aggregated to each intraday timeframe: validate count + OHLCV."""
     result = TheStrat(
         session=session_for("equity_us" if equity_offset else "crypto"),
@@ -456,7 +464,7 @@ def test_full_day_intraday(
 # -- Boundary and Edge Case Tests --
 
 
-def test_equity_offset_boundary_crossing():
+def test_equity_offset_boundary_crossing() -> None:
     """Bars at 10:29:55 and 10:30:00 ET land in different 1h equity-offset windows."""
     bars = pl.DataFrame(
         [
@@ -490,9 +498,9 @@ def test_equity_offset_boundary_crossing():
     assert rows[1]["volume"] == 600.0
 
 
-def test_partial_last_window():
+def test_partial_last_window() -> None:
     """7 minutes of data aggregated to 5min: 1 full window (5 min) + 1 partial (2 min)."""
-    bars_list = []
+    bars_list: list[dict[str, datetime | float]] = []
     for m in range(7):
         for j in range(12):
             ts = BASE_UTC + timedelta(minutes=m, seconds=j * 5)
@@ -528,7 +536,7 @@ def test_partial_last_window():
     _assert_ohlcv(rows[1], _expected_window(5, 6), "partial window m=5..6")
 
 
-def test_single_bar_window():
+def test_single_bar_window() -> None:
     """One bar aggregated to 1h returns that bar unchanged."""
     bars = pl.DataFrame(
         [
@@ -552,7 +560,7 @@ def test_single_bar_window():
     assert row["volume"] == 5000.0
 
 
-def test_sparse_data_gaps():
+def test_sparse_data_gaps() -> None:
     """5min window with bars at minutes 0, 2, 4 only (gaps at 1, 3)."""
     bars = pl.DataFrame(
         [
@@ -592,7 +600,7 @@ def test_sparse_data_gaps():
     assert row["volume"] == 1500.0  # sum
 
 
-def test_out_of_order_input():
+def test_out_of_order_input() -> None:
     """Shuffled bars produce identical result to sorted bars."""
     sorted_bars = pl.DataFrame(
         [
@@ -650,7 +658,7 @@ def test_out_of_order_input():
 # -- Daily+ Tests --
 
 
-def test_daily_all_timeframes_with_spotchecks(daily_5y):
+def test_daily_all_timeframes_with_spotchecks(daily_5y: tuple[pl.DataFrame, dict[str, int]]) -> None:
     """5 years of daily bars aggregated to 1w, 1m, 1q, 1y with count + spot-check."""
     bars, lookup = daily_5y
 
@@ -696,7 +704,7 @@ def test_daily_all_timeframes_with_spotchecks(daily_5y):
     _assert_ohlcv(y23_bars.row(0, named=True), _expected_daily_window(y23_start, y23_end), "1y 2023")
 
 
-def test_per_year_ohlcv(daily_5y):
+def test_per_year_ohlcv(daily_5y: tuple[pl.DataFrame, dict[str, int]]) -> None:
     """Validate OHLCV for each of the 5 full years (2021-2025)."""
     bars, lookup = daily_5y
     yearly = TheStrat(session=session_for("crypto"), timeframes=["1y"], bars=bars).aggregate().sort("timestamp")
@@ -713,13 +721,14 @@ def test_per_year_ohlcv(daily_5y):
                 if last_date is None or date_str > last_date:
                     last_date = date_str
 
+        assert first_date is not None and last_date is not None
         s = lookup[first_date]
         e = lookup[last_date]
         year_row = next(r for r in rows if r["timestamp"].year == year)
         _assert_ohlcv(year_row, _expected_daily_window(s, e), f"year {year}")
 
 
-def test_cross_year_week(daily_5y):
+def test_cross_year_week(daily_5y: tuple[pl.DataFrame, dict[str, int]]) -> None:
     """Week of Dec 29 2025 spans into Jan 2026 — should be one weekly bar."""
     bars, lookup = daily_5y
     weekly = TheStrat(session=session_for("crypto"), timeframes=["1w"], bars=bars).aggregate().sort("timestamp")

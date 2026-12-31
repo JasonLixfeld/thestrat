@@ -1,10 +1,10 @@
 """Callable classification components, with no retained state."""
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from math import isfinite
 from numbers import Real
-from typing import Literal, overload
+from typing import Literal, TypeGuard, overload
 
 import polars as pl
 
@@ -16,10 +16,16 @@ _FIELDS = ("scenario", "color", "shape", "in_force")
 _ZONE = 0.33
 
 
-def _numbers(values: dict) -> None:
-    for key, value in values.items():
-        if isinstance(value, bool) or not isinstance(value, Real) or not isfinite(value):
+def _finite_price(value: BarDict | float | None) -> TypeGuard[float]:
+    return not isinstance(value, bool) and isinstance(value, Real) and isfinite(value)
+
+
+def _numbers(inputs: Mapping[str, BarDict | float | None]) -> dict[str, float]:
+    values: dict[str, float] = {}
+    for key, value in inputs.items():
+        if not _finite_price(value):
             raise ValueError(f"{key} must be finite numeric")
+        values[key] = value
     if "high" in values and values["high"] < values["low"]:
         raise ValueError("high must be >= low")
     if "reference_high" in values and values["reference_high"] < values["reference_low"]:
@@ -32,6 +38,7 @@ def _numbers(values: dict) -> None:
             <= values["high"]
         ):
             raise ValueError("invalid OHLC range")
+    return values
 
 
 def _color(o: float, c: float) -> Color:
@@ -70,17 +77,24 @@ def _force(o: float, h: float, low: float, c: float, rh: float, rl: float) -> bo
     return False
 
 
-def _bar_values(bar: dict) -> dict:
+def _timestamp(value: object) -> datetime:
+    if not isinstance(value, datetime):
+        raise ValueError("timestamp must be datetime")
+    return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
+
+
+def _validate_symbol(symbol: object) -> None:
+    if symbol is not None and not isinstance(symbol, str):
+        raise ValueError("symbol must be String or null")
+
+
+def _bar_values(bar: BarDict | float | None) -> BarDict:
     required = {"timestamp", "open", "high", "low", "close"}
     if not isinstance(bar, dict) or required - bar.keys():
         raise ValueError("bar missing required values")
-    timestamp = bar["timestamp"]
-    if not isinstance(timestamp, datetime):
-        raise ValueError("timestamp must be datetime")
-    timestamp = timestamp.replace(tzinfo=UTC) if timestamp.tzinfo is None else timestamp.astimezone(UTC)
+    timestamp = _timestamp(bar["timestamp"])
     symbol, timeframe = bar.get("symbol"), bar.get("timeframe", "1min")
-    if symbol is not None and not isinstance(symbol, str):
-        raise ValueError("symbol must be String or null")
+    _validate_symbol(symbol)
     if timeframe not in DEFAULT_TIMEFRAMES:
         raise ValueError("unsupported timeframe")
     if timeframe == "1min" and (timestamp.second or timestamp.microsecond):
@@ -93,13 +107,18 @@ def _bar_values(bar: dict) -> dict:
             "close_price": bar["close"],
         }
     )
-    return {
+    result: BarDict = {
         "symbol": symbol,
         "timestamp": timestamp,
         "timeframe": timeframe,
-        **{name: float(bar[name]) for name in ("open", "high", "low", "close")},
-        **({"volume": bar["volume"]} if "volume" in bar else {}),
+        "open": float(bar["open"]),
+        "high": float(bar["high"]),
+        "low": float(bar["low"]),
+        "close": float(bar["close"]),
     }
+    if "volume" in bar:
+        result["volume"] = bar["volume"]
+    return result
 
 
 class ScalarClassifier:
@@ -132,7 +151,9 @@ class ScalarClassifier:
     @overload
     def __call__(self, *, kind: Literal["bar"], bar: BarDict, prior: BarDict | None = None) -> CurrentBar: ...
 
-    def __call__(self, *, kind: str, **kwargs):
+    def __call__(
+        self, *, kind: str, **kwargs: BarDict | float | None
+    ) -> Color | Scenario | Shape | None | bool | CurrentBar:
         if kind == "bar":
             if set(kwargs) - {"bar", "prior"} or "bar" not in kwargs:
                 raise TypeError("bar requires bar and optional prior")
@@ -140,7 +161,7 @@ class ScalarClassifier:
             prior = kwargs.get("prior")
             if prior is not None:
                 prior = _bar_values(prior)
-            o, h, low, c = (bar[n] for n in ("open", "high", "low", "close"))
+            o, h, low, c = bar["open"], bar["high"], bar["low"], bar["close"]
             return {
                 **bar,
                 "color": _color(o, c),
@@ -158,14 +179,14 @@ class ScalarClassifier:
             raise ValueError(f"unknown scalar kind: {kind}")
         if set(kwargs) != set(inputs[kind]):
             raise TypeError(f"{kind} requires exactly {inputs[kind]}")
-        _numbers(kwargs)
+        values = _numbers(kwargs)
         fn = {"color": _color, "scenario": _scenario, "shape": _shape, "in_force": _force}[kind]
-        return fn(*(kwargs[k] for k in inputs[kind]))
+        return fn(*(values[k] for k in inputs[kind]))
 
 
 class Classifier:
     def __init__(self) -> None:
-        self.scalar = ScalarClassifier()
+        self.scalar: ScalarClassifier = ScalarClassifier()
 
     def __call__(self, bars: pl.DataFrame, *, fields: Sequence[Field] | None = None) -> pl.DataFrame:
         selected = _FIELDS if fields is None else tuple(fields)
@@ -195,7 +216,7 @@ class Classifier:
             .then(pl.lit("2D"))
             .otherwise(pl.lit("1"))
         )
-        expressions = []
+        expressions: list[pl.Expr] = []
         if "color" in selected:
             expressions.append(color.alias("color"))
         if "scenario" in selected:

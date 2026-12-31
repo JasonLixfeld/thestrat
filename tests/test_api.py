@@ -1,7 +1,8 @@
 """Visible state, authoritative snapshots, validation, and composed classification."""
 
+from collections.abc import Sequence
 from datetime import timedelta
-from typing import cast
+from typing import Never
 
 import polars as pl
 import pytest
@@ -10,11 +11,11 @@ from test_sessions import bars, utc
 from thestrat import DEFAULT_TIMEFRAMES, BarDict, TheStrat, session_for
 
 
-def instance(frame=None, targets=("1min", "5min", "1h", "1d")):
+def instance(frame: pl.DataFrame | None = None, targets: Sequence[str] = ("1min", "5min", "1h", "1d")) -> TheStrat:
     return TheStrat(session=session_for("crypto"), timeframes=targets, bars=frame)
 
 
-def test_assignment_no_work_and_explicit_classification():
+def test_assignment_no_work_and_explicit_classification() -> None:
     source = bars([utc(2026, 1, 1)])
     s = instance(source)
     assert s.bars is source
@@ -28,7 +29,7 @@ def test_assignment_no_work_and_explicit_classification():
     assert s.aggregate().is_empty()
 
 
-def test_snapshot_replaces_retracted_extrema_volume_and_endpoints():
+def test_snapshot_replaces_retracted_extrema_volume_and_endpoints() -> None:
     stamp = utc(2026, 1, 1, 11, 22)
     source = bars([stamp, stamp + timedelta(minutes=1)]).with_columns(
         pl.Series("open", [10.0, 11.0]),
@@ -54,7 +55,7 @@ def test_snapshot_replaces_retracted_extrema_volume_and_endpoints():
     assert instance(s.bars.filter(pl.col("timeframe") == "1min")).aggregate().equals(output)
 
 
-def test_source_retained_when_not_selected_null_symbol_replacement():
+def test_source_retained_when_not_selected_null_symbol_replacement() -> None:
     source = bars([utc(2026, 1, 1, 0, 1)])
     s = instance(source, targets=["5min"])
     assert s.aggregate()["timeframe"].to_list() == ["5min"]
@@ -63,7 +64,7 @@ def test_source_retained_when_not_selected_null_symbol_replacement():
     assert s.aggregate(update)["volume"].to_list() == [5.0]
 
 
-def test_loaded_summary_without_minutes_is_extended_by_new_minutes():
+def test_loaded_summary_without_minutes_is_extended_by_new_minutes() -> None:
     s = instance(bars([utc(2026, 1, 1)]), targets=["5min"])
     s.aggregate()
     s.bars = s.bars.filter(pl.col("timeframe") != "1min")
@@ -73,7 +74,7 @@ def test_loaded_summary_without_minutes_is_extended_by_new_minutes():
     assert output[0, "volume"] == 2.0
 
 
-def test_sparse_sources_valid_no_synthetic_grid_and_unaffected_seed():
+def test_sparse_sources_valid_no_synthetic_grid_and_unaffected_seed() -> None:
     s = instance(bars([utc(2026, 1, 1, 0, 1), utc(2026, 1, 1, 0, 4)]), targets=["5min"])
     assert s.aggregate()[0, "volume"] == 2.0
     assert s.bars.height == 3
@@ -85,13 +86,11 @@ def test_sparse_sources_valid_no_synthetic_grid_and_unaffected_seed():
     assert output["volume"].to_list() == [2.0, 1.0]
 
 
-def test_delta_unknown_and_validation_failure_atomic():
+def test_delta_unknown_and_validation_failure_atomic() -> None:
     s = instance(bars([utc(2026, 1, 1)]))
     original = s.bars
-    with pytest.raises(NotImplementedError):
-        s.aggregate(mode="delta")  # type: ignore[arg-type]
-    with pytest.raises(ValueError):
-        s.aggregate(mode="wat")  # type: ignore[arg-type]
+    pytest.raises(NotImplementedError, s.aggregate, mode="delta")
+    pytest.raises(ValueError, s.aggregate, mode="wat")
     with pytest.raises(ValueError, match="duplicate"):
         s.aggregate(pl.concat([original, original]))
     assert s.bars is original
@@ -101,13 +100,13 @@ def test_delta_unknown_and_validation_failure_atomic():
     "column,value,match",
     [("high", 9.0, "range"), ("volume", -1.0, "volume"), ("close", float("inf"), "finite"), ("open", None, "null")],
 )
-def test_invalid_values(column, value, match):
+def test_invalid_values(column: str, value: float | None, match: str) -> None:
     frame = bars([utc(2026, 1, 1)]).with_columns(pl.lit(value, dtype=pl.Float64).alias(column))
     with pytest.raises(ValueError, match=match):
         instance(frame).aggregate()
 
 
-def test_source_identity_and_update_timeframe():
+def test_source_identity_and_update_timeframe() -> None:
     with pytest.raises(ValueError, match="exact start"):
         instance(bars([utc(2026, 1, 1) + timedelta(seconds=1)])).aggregate()
     s = instance()
@@ -115,7 +114,7 @@ def test_source_identity_and_update_timeframe():
         s.aggregate(bars([utc(2026, 1, 1)]).with_columns(pl.lit("1h").alias("timeframe")))
 
 
-def test_empty_and_all_default_targets():
+def test_empty_and_all_default_targets() -> None:
     s = TheStrat(session=session_for("crypto"))
     assert s.aggregate().is_empty()
     assert s.classify(s.bars).schema["scenario"] == pl.String
@@ -124,7 +123,7 @@ def test_empty_and_all_default_targets():
     assert s.aggregate(bars([utc(2026, 1, 1)]))["timeframe"].to_list() == list(DEFAULT_TIMEFRAMES)
 
 
-def test_groups_predecessors_metadata_selective_recomputation():
+def test_groups_predecessors_metadata_selective_recomputation() -> None:
     stamps = [utc(2026, 1, 1) + timedelta(minutes=i) for i in range(6)]
     source = bars(stamps).with_columns(
         pl.Series("open", [10.0, 11.0, 10.0, 10.0, 11.0, 10.0]),
@@ -159,12 +158,11 @@ def test_groups_predecessors_metadata_selective_recomputation():
     "kwargs",
     [{"fields": ["unknown"]}, {"fields": ["color", "color"]}],
 )
-def test_classification_invalid_selection(kwargs):
-    with pytest.raises(ValueError):
-        instance().classify(bars([utc(2026, 1, 1)]), **kwargs)
+def test_classification_invalid_selection(kwargs: dict[str, object]) -> None:
+    pytest.raises(ValueError, instance().classify, bars([utc(2026, 1, 1)]), **kwargs)
 
 
-def test_scalar_kinds_parity_and_no_history():
+def test_scalar_kinds_parity_and_no_history() -> None:
     frame = bars([utc(2026, 1, 1), utc(2026, 1, 1, 0, 1)]).with_columns(
         pl.Series("open", [10.0, 10.0]),
         pl.Series("high", [11.0, 12.0]),
@@ -175,7 +173,7 @@ def test_scalar_kinds_parity_and_no_history():
     vector = s.classify(frame)
     previous = vector.row(0, named=True)
     current = vector.row(1, named=True)
-    scalar = s.classify.scalar(kind="bar", bar=cast(BarDict, current), prior=cast(BarDict, previous))
+    scalar = s.classify.scalar(kind="bar", bar=BarDict(**current), prior=BarDict(**previous))
     for field in ["scenario", "color", "shape", "in_force"]:
         assert scalar[field] == current[field]
     assert set(scalar) == set(current)
@@ -197,15 +195,13 @@ def test_scalar_kinds_parity_and_no_history():
         )
         is True
     )
-    with pytest.raises(TypeError):
-        s.classify.scalar(kind="scenario", high=12.0, low=8.0)  # type: ignore[call-overload]
-    with pytest.raises(TypeError):
-        s.classify.scalar(kind="color", open_price=10.0, close_price=11.0, history=1)  # type: ignore[call-overload]
+    pytest.raises(TypeError, s.classify.scalar, kind="scenario", high=12.0, low=8.0)
+    pytest.raises(TypeError, s.classify.scalar, kind="color", open_price=10.0, close_price=11.0, history=1)
     with pytest.raises(ValueError):
         s.classify.scalar(kind="shape", open_price=100.0, high=12.0, low=8.0, close_price=10.0)
 
 
-def test_ten_thousand_rows_grouped_batch_and_prefix_only():
+def test_ten_thousand_rows_grouped_batch_and_prefix_only() -> None:
     start = utc(2026, 1, 1)
     source = bars([start + timedelta(minutes=i) for i in range(10_000)]).with_columns(pl.lit("A").alias("symbol"))
     s = instance(source, targets=["5min", "1d"])
@@ -217,7 +213,7 @@ def test_ten_thousand_rows_grouped_batch_and_prefix_only():
     assert result.filter(pl.col("timeframe") == "5min")[0, "volume"] == 5.0
 
 
-def test_hard_cut_no_old_exports_or_modules():
+def test_hard_cut_no_old_exports_or_modules() -> None:
     import importlib.util
 
     import thestrat
@@ -228,9 +224,9 @@ def test_hard_cut_no_old_exports_or_modules():
         assert importlib.util.find_spec(f"thestrat.{module}") is None
 
 
-def test_scalar_whole_bar_uses_no_dataframe(monkeypatch):
+def test_scalar_whole_bar_uses_no_dataframe(monkeypatch: pytest.MonkeyPatch) -> None:
     s = instance()
-    current = {
+    current: BarDict = {
         "symbol": None,
         "timestamp": utc(2026, 1, 1),
         "timeframe": "1d",
@@ -241,15 +237,15 @@ def test_scalar_whole_bar_uses_no_dataframe(monkeypatch):
         "volume": 1.0,
     }
 
-    def forbidden(*args, **kwargs):
+    def forbidden(*args: object, **kwargs: object) -> Never:
         raise AssertionError("scalar path must not construct a DataFrame")
 
     monkeypatch.setattr(pl, "DataFrame", forbidden)
-    assert s.classify.scalar(kind="bar", bar=cast(BarDict, current))["color"] == "green"
+    assert s.classify.scalar(kind="bar", bar=current)["color"] == "green"
 
 
 @pytest.mark.parametrize("operation", ["aggregate", "update", "classify"])
-def test_nanosecond_source_timestamp_rejected_before_precision_loss(operation):
+def test_nanosecond_source_timestamp_rejected_before_precision_loss(operation: str) -> None:
     minute = utc(2026, 1, 1)
     minute_ns = int(minute.timestamp()) * 1_000_000_000
     source = bars([minute]).with_columns(pl.Series("timestamp", [minute_ns + 1]).cast(pl.Datetime("ns", "UTC")))
@@ -265,7 +261,7 @@ def test_nanosecond_source_timestamp_rejected_before_precision_loss(operation):
     assert s.bars is before
 
 
-def test_classification_returns_one_unnumbered_value_per_bar_and_rejects_history():
+def test_classification_returns_one_unnumbered_value_per_bar_and_rejects_history() -> None:
     frame = bars([utc(2026, 1, 1), utc(2026, 1, 1, 0, 1)])
     s = instance()
     result = s.classify(frame)
@@ -275,5 +271,4 @@ def test_classification_returns_one_unnumbered_value_per_bar_and_rejects_history
     assert result.schema["color"] == pl.String
     assert result.schema["in_force"] == pl.Boolean
     assert not any(name.startswith(("scenario", "color")) and name[-1:].isdigit() for name in result.columns)
-    with pytest.raises(TypeError, match="history"):
-        s.classify(frame, history=3)  # type: ignore[call-arg]
+    pytest.raises(TypeError, s.classify, frame, history=3).match("history")

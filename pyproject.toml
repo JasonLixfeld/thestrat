@@ -47,10 +47,18 @@ target-version = "py311"
 line-length = 120
 
 [tool.ruff.lint]
-select = ["E", "F", "W", "B", "I", "N"]
+select = ["E", "F", "W", "B", "I", "N", "ANN", "TID251"]
 ignore = [
     "E501",  # line too long (handled by formatter)
 ]
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"typing.Any".msg = "Use a concrete type or narrow inputs at the boundary."
+"typing_extensions.Any".msg = "Use a concrete type or narrow inputs at the boundary."
+"typing.cast".msg = "Narrow the value instead."
+"typing_extensions.cast".msg = "Narrow the value instead."
+"typing.no_type_check".msg = "Type checks must run."
+"typing_extensions.no_type_check".msg = "Type checks must run."
 
 [tool.ruff.format]
 quote-style = "double"
@@ -65,13 +73,13 @@ addopts = "-ra"
 pythonVersion = "3.11"
 venvPath = "."
 venv = ".venv"
-include = ["thestrat", "tests"]
-typeCheckingMode = "basic"
-reportMissingImports = true
-reportMissingTypeStubs = false
+include = ["."]
+typeCheckingMode = "strict"
+enableTypeIgnoreComments = false
 
 [dependency-groups]
 dev = [
+    "pandas-stubs==3.0.5.260914",
     "pytest>=8.4.2",
     "pytest-cov>=5.0",
     "ruff>=0.11.13",
